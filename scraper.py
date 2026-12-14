@@ -22,6 +22,8 @@ LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
 FAIL_THRESHOLD = 3
 MAX_PAGES = 20
+KEYWORDS = ('법', '키식스')
+DISCORD_MENTION_USER_ID = '829217044645281813'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
 
@@ -143,11 +145,36 @@ def collect_new_posts(last_id):
     raise RuntimeError(f'{MAX_PAGES}쪽 이내에 이전 처리 지점에 도달하지 못했습니다. 상태 유지')
 
 
-def send_discord_msg(title, link):
+
+def fetch_post_body(post):
+    response = fetch_with_retry(post['link'])
+    soup = BeautifulSoup(response.text, 'html.parser')
+    selectors = ('#powerbbsContent', '#articleContent', '.articleMain',
+                 '.article-content', '.articleContent', '.board-content',
+                 '.content-inner', 'article')
+    body = next((node for selector in selectors if (node := soup.select_one(selector)) is not None), None)
+    if body is None:
+        raise RuntimeError(f"게시글 본문 파싱 실패: {post['id']} (상태 유지)")
+    for node in body.select('script, style, .comment, .comment-box, .reply, .reple'):
+        node.decompose()
+    text = ' '.join(body.get_text(' ', strip=True).split())
+    if not text:
+        raise RuntimeError(f"게시글 본문이 비어 있습니다: {post['id']} (상태 유지)")
+    return text
+
+
+def matching_keywords(title, body):
+    combined = f'{title} {body}'.casefold()
+    return [keyword for keyword in KEYWORDS if keyword.casefold() in combined]
+
+
+def send_discord_msg(title, link, mention=False):
     if not WEBHOOK_URL:
         raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
     data = {'content': f'🚨 **새로운 파티글이 올라왔습니다!**\n[{''.join(chr(92)+c if c in '[]'+chr(92) else c for c in title[:700])}]({link})',
-            'allowed_mentions': {'parse': []}}
+            'allowed_mentions': {'parse': [], 'users': [DISCORD_MENTION_USER_ID]}}
+    if mention:
+        data['content'] = f'<@{DISCORD_MENTION_USER_ID}>\\n' + data['content']
     for attempt in range(3):
         try:
             response = requests.post(WEBHOOK_URL, json=data, timeout=(10, 30), allow_redirects=False)
@@ -155,7 +182,7 @@ def send_discord_msg(title, link):
             # 웹훅 URL/토큰을 로그에 노출하지 않는다.
             raise RuntimeError(f'디스코드 접속 실패: {type(exc).__name__}') from None
         if 200 <= response.status_code < 300:
-            print(f'디스코드 전송 성공: {title}')
+            print(f'디스코드 전송 성공: {title} (멘션={mention})')
             return
         if response.status_code == 429 and attempt < 2:
             try:
@@ -243,8 +270,12 @@ def main(dry_run=False):
         if not WEBHOOK_URL:
             raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
         for post in new_posts:
-            send_discord_msg(post['title'], post['link'])
-            # 성공한 글만 즉시 기록. 다음 글 실패 시 다음 실행에서 재시도한다.
+            body = fetch_post_body(post)
+            matched = matching_keywords(post['title'], body)
+            if matched:
+                print(f"키워드 일치: {', '.join(matched)} (게시글 {post['id']})")
+            send_discord_msg(post['title'], post['link'], mention=bool(matched))
+            # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         previous_failures = read_counter(FAIL_COUNT_FILE)
         if previous_failures >= FAIL_THRESHOLD and not send_recovery_email(previous_failures, len(new_posts)):
