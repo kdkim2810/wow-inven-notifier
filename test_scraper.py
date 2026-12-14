@@ -91,11 +91,11 @@ class ScraperTests(unittest.TestCase):
 
     def test_delivery_failure_retries_unsent_posts_next_run(self):
         posts = [{'id': i, 'title': str(i), 'link': 'link'} for i in [101, 102, 103]]
-        with patch.object(s, 'collect_new_posts', return_value=posts), patch.object(s, 'send_discord_msg', side_effect=[None, RuntimeError('HTTP 500')]):
+        with patch.object(s, 'collect_new_posts', return_value=posts), patch.object(s, 'fetch_post_body', return_value='일반 본문'), patch.object(s, 'send_discord_msg', side_effect=[None, RuntimeError('HTTP 500')]):
             self.assertEqual(s.main(), 1)
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 101)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 1)
-        with patch.object(s, 'collect_new_posts', return_value=posts[1:]) as collect, patch.object(s, 'send_discord_msg') as send:
+        with patch.object(s, 'collect_new_posts', return_value=posts[1:]) as collect, patch.object(s, 'fetch_post_body', return_value='일반 본문'), patch.object(s, 'send_discord_msg') as send:
             self.assertEqual(s.main(), 0)
             collect.assert_called_once_with(101)
             self.assertEqual(send.call_count, 2)
@@ -128,7 +128,7 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s.requests, 'post', side_effect=[limited, SimpleNamespace(status_code=204)]) as send, patch.object(s.time, 'sleep'):
             s.send_discord_msg('title', 'link')
             self.assertEqual(send.call_count, 2)
-            self.assertEqual(send.call_args.kwargs['json']['allowed_mentions'], {'parse': []})
+            self.assertEqual(send.call_args.kwargs['json']['allowed_mentions'], {'parse': [], 'users': [s.DISCORD_MENTION_USER_ID]})
 
     def test_network_exception_does_not_expose_webhook(self):
         with patch.object(s.requests, 'post', side_effect=requests.ConnectionError('secret-url')):
