@@ -174,7 +174,7 @@ def send_discord_msg(title, link, mention=False):
     data = {'content': f'🚨 **새로운 파티글이 올라왔습니다!**\n[{''.join(chr(92)+c if c in '[]'+chr(92) else c for c in title[:700])}]({link})',
             'allowed_mentions': {'parse': [], 'users': [DISCORD_MENTION_USER_ID]}}
     if mention:
-        data['content'] = f'<@{DISCORD_MENTION_USER_ID}>\\n' + data['content']
+        data['content'] = f'<@{DISCORD_MENTION_USER_ID}>\n' + data['content']
     for attempt in range(3):
         try:
             response = requests.post(WEBHOOK_URL, json=data, timeout=(10, 30), allow_redirects=False)
