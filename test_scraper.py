@@ -117,6 +117,35 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s, 'fetch_with_retry', return_value=SimpleNamespace(text='<html><body>본문 선택자 없음</body></html>')):
             self.assertIsNone(s.fetch_post_body(post))
 
+    def test_post_detail_http_404_is_typed_as_single_post_missing(self):
+        response = Mock(status_code=404)
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        post = {'id': 101, 'title': '삭제된 글', 'link': 'https://www.inven.co.kr/board/wow/2972/101'}
+        with patch.object(s.requests, 'get', return_value=response) as get:
+            with self.assertRaises(s.PostNotFoundError):
+                s.fetch_post_body(post)
+            self.assertEqual(get.call_count, 1)
+
+    def test_post_detail_404_skips_only_that_post_and_continues(self):
+        posts = [
+            {'id': 101, 'title': '삭제된 글', 'link': 'link101'},
+            {'id': 102, 'title': '정상 글', 'link': 'link102'},
+        ]
+        with patch.object(s, 'collect_new_posts', return_value=posts), \\
+             patch.object(s, 'fetch_post_body', side_effect=[s.PostNotFoundError('HTTP 404'), '정상 본문']), \\
+             patch.object(s, 'send_discord_msg') as send:
+            self.assertEqual(s.main(), 0)
+        send.assert_called_once_with('정상 글', 'link102')
+        self.assertEqual(s.read_counter(s.LAST_ID_FILE), 102)
+        self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
+
+    def test_board_list_http_404_remains_a_real_failure(self):
+        response = Mock(status_code=404)
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with patch.object(s.requests, 'get', return_value=response):
+            with self.assertRaisesRegex(RuntimeError, 'HTTP 404'):
+                s.fetch_with_retry(s.BOARD_URL)
+
     def test_empty_body_post_is_skipped_and_next_post_is_processed(self):
         posts = [
             {'id': 101, 'title': '본문 없는 글', 'link': 'link101'},
