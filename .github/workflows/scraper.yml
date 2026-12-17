@@ -10,6 +10,9 @@ on:
   push:
     paths:
       - scraper.py
+      - party_digest.py
+      - test_party_digest.py
+      - party_digest_state.json
       - party_alert_control.json
       - test_scraper.py
       - save_state.sh
@@ -54,6 +57,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && !inputs.test_email
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          DISCORD_PARTY_WEBHOOK: ${{ secrets.DISCORD_PARTY_WEBHOOK }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
         run: python -u scraper.py
@@ -76,4 +80,4 @@ jobs:
 
       - name: 변경된 상태 파일 저장 (커밋 & 푸시)
         if: always() && github.event_name == 'workflow_dispatch' && !inputs.test_email
-        run: bash save_state.sh last_id.txt fail_count.txt
+        run: bash save_state.sh last_id.txt fail_count.txt party_digest_state.json
