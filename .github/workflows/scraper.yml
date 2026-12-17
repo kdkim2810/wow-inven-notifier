@@ -50,6 +50,16 @@ jobs:
         if: github.event_name == 'push'
         run: python -u scraper.py --dry-run
 
+      - name: 파티 상세 웹훅 최초 실발송 테스트
+        if: github.event_name == 'push'
+        env:
+          DISCORD_PARTY_WEBHOOK: ${{ secrets.DISCORD_PARTY_WEBHOOK }}
+        run: python -u -c "import party_digest; party_digest.test_webhook_once()"
+
+      - name: 최초 웹훅 테스트 상태 저장
+        if: always() && github.event_name == 'push'
+        run: bash save_state.sh party_webhook_test.json
+
       - name: 크롤러 스크립트 실행
         id: scraper
         continue-on-error: true
