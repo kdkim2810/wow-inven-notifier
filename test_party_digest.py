@@ -66,17 +66,17 @@ class PartyDigestTests(unittest.TestCase):
         self.assertTrue(p.is_hourly_send_time(state, utc_0100))
 
     def test_hourly_batch_sends_once_and_records_hour(self):
-        with patch.dict(os.environ, {"DISCORD_PARTY_WEBHOOK":"https://example.invalid/webhook"}), \\
-             patch("requests.post") as post, \\
-             patch.object(p, "current_kst_hour", return_value=(p.datetime(2026,12,18,0,0,tzinfo=p.timezone(p.timedelta(hours=9))), "2026-12-18-00")):
-            post.return_value.status_code = 204
-            state = {"posts":[{"id":1,"title":"키식스 법사 구인","link":"https://x","kind":"키식스","status":"open","added_at":p.datetime.now(p.timezone.utc).isoformat()}]}
-            Path(p.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
-            p.tick_and_maybe_send()
-            post.assert_called_once()
-            saved = json.loads(Path(p.STATE_FILE).read_text())
-            self.assertEqual(saved["posts"], [])
-            self.assertEqual(saved["last_sent_hour"], "2026-12-18-00")
+        with patch.dict(os.environ, {"DISCORD_PARTY_WEBHOOK":"https://example.invalid/webhook"}):
+            with patch("requests.post") as post:
+                with patch.object(p, "current_kst_hour", return_value=(p.datetime(2026,12,18,0,0,tzinfo=p.timezone(p.timedelta(hours=9))), "2026-12-18-00")):
+                    post.return_value.status_code = 204
+                    state = {"posts":[{"id":1,"title":"키식스 법사 구인","link":"https://x","kind":"키식스","status":"open","added_at":p.datetime.now(p.timezone.utc).isoformat()}]}
+                    Path(p.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
+                    p.tick_and_maybe_send()
+                    post.assert_called_once()
+                    saved = json.loads(Path(p.STATE_FILE).read_text())
+                    self.assertEqual(saved["posts"], [])
+                    self.assertEqual(saved["last_sent_hour"], "2026-12-18-00")
 
 if __name__ == "__main__":
     unittest.main()
