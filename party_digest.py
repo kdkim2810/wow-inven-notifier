@@ -10,7 +10,7 @@ WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
 MAX_AGE_HOURS = 4
 
 RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
-ROLE = re.compile(r"(?:법사|마법사|비법|비전\\s*법사|화법|냉법|원딜|원거리\\s*딜러|근딜|딜러|딜\\s*아무나|아무\\s*딜|(?<![가-힣])딜(?![가-힣])|특임\\s*딜러|특임딜|탱커|탱[0-9]?|죽탱|보기|전탱|악탱|양조|수드|혈죽|힐러|힐사제|신사|수사|회드|운무|복술|신기|보존|냥꾼|사냥꾼|조드|야드|흑마|전클|악딜|풍운|고술|정술|암사|암흑사제|징기|무전|분전|냉죽|부죽|도적|기원사|증강|황폐|파멸|법(?=\\s*(?:구함|구인|모집|자리|한\\s*자리)))", re.I)
+ROLE = re.compile(r"(?:법사|마법사|비법|비전\s*법사|화법|냉법|원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|(?<![가-힣])딜(?![가-힣])|특임\s*딜러|특임딜|탱커|탱[0-9]?|죽탱|보기|전탱|악탱|양조|수드|혈죽|힐러|힐사제|신사|수사|회드|운무|복술|신기|보존|냥꾼|사냥꾼|조드|야드|흑마|전클|악딜|풍운|고술|정술|암사|암흑사제|징기|무전|분전|냉죽|부죽|도적|기원사|증강|황폐|파멸|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
 CUSTOMER_ONLY = re.compile(r"(손님\s*(모집|구함|구합니다|자리|팟)|손님팟\s*(판매|모집)|손님\s*자리)", re.I)
 CUSTOMER_WITH_ROLE = re.compile(r"(손님.{0,60}(법사|마법사|딜러|딜|원딜|근딜|특임|탱커|탱|힐러|힐|냥꾼|죽탱|전클)|(?:법사|마법사|딜러|딜|원딜|근딜|특임|탱커|탱|힐러|힐|냥꾼|죽탱|전클).{0,60}손님)", re.I)
 COMPLETED = re.compile(r"(구인\s*완료|모집\s*완료|인원\s*완료|마감|마감합니다|모집끝|구인끝|완료했습니다)", re.I)
@@ -39,7 +39,7 @@ def classify(title, body):
         return None
     # 178/올신/올킬은 현재 울라텍 레이드의 통용 구인 표기이므로
     # 게시글에 보스 이름(울라텍)이 직접 적히지 않아도 분류한다.
-    is_ulatek = bool(ULATEK.search(text) or KNOWN_CLEAR.search(text) or (REKILL.search(text) and re.search(r"(?:1\\s*[,./+ㆍ ]\\s*7|이지보스|넴드)", text, re.I)))
+    is_ulatek = bool(ULATEK.search(text) or KNOWN_CLEAR.search(text) or (REKILL.search(text) and re.search(r"(?:1\s*[,./+ㆍ ]\s*7|이지보스|넴드)", text, re.I)))
     is_keysix = bool(KEYSIX.search(text))
     if not (is_ulatek or is_keysix):
         return None
