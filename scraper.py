@@ -281,7 +281,9 @@ def send_recovery_email(fail_count, new_count):
 
 def main(dry_run=False):
     try:
-        if not dry_run:\n            party_digest.test_webhook_once()\n        last_id = read_counter(LAST_ID_FILE)
+        if not dry_run:
+            party_digest.test_webhook_once()
+        last_id = read_counter(LAST_ID_FILE)
         new_posts = collect_new_posts(last_id)
         print(f'마지막 처리 ID: {last_id}, 새 글: {len(new_posts)}개, dry_run={dry_run}')
         if dry_run:
