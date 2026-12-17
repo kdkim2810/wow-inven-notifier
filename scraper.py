@@ -1,4 +1,5 @@
 import argparse
+import json
 import math
 import os
 import random
@@ -163,6 +164,24 @@ def fetch_post_body(post):
     return text
 
 
+
+PARTY_ALERT_CONTROL_FILE = 'party_alert_control.json'
+
+
+def party_alert_enabled():
+    """Read the tracked control file. Missing/corrupt config fails closed."""
+    try:
+        config = json.loads(Path(PARTY_ALERT_CONTROL_FILE).read_text(encoding='utf-8'))
+    except FileNotFoundError:
+        print('파티 알림 제어 파일 없음: 안전을 위해 파티 알림 비활성화')
+        return False
+    except (OSError, json.JSONDecodeError):
+        print('파티 알림 제어 파일 손상: 안전을 위해 파티 알림 비활성화')
+        return False
+    return config.get('enabled') is True
+
+
+
 def matching_keywords(title, body):
     combined = f'{title} {body}'.casefold()
     return [keyword for keyword in KEYWORDS if keyword.casefold() in combined]
@@ -274,7 +293,7 @@ def main(dry_run=False):
             matched = matching_keywords(post['title'], body)
             if matched:
                 print(f"키워드 일치: {', '.join(matched)} (게시글 {post['id']})")
-            send_discord_msg(post['title'], post['link'], mention=bool(matched))
+            send_discord_msg(post['title'], post['link'], mention=bool(matched) and party_alert_enabled())
             # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         previous_failures = read_counter(FAIL_COUNT_FILE)
