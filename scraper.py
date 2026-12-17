@@ -193,7 +193,7 @@ def send_discord_msg(title, link):
             # 웹훅 URL/토큰을 로그에 노출하지 않는다.
             raise RuntimeError(f'디스코드 접속 실패: {type(exc).__name__}') from None
         if 200 <= response.status_code < 300:
-            print(f'디스코드 전송 성공: {title} (멘션={mention})')
+            print(f'디스코드 전송 성공: {title}')
             return
         if response.status_code == 429 and attempt < 2:
             try:
