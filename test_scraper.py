@@ -110,6 +110,26 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s, 'fetch_with_retry', return_value=SimpleNamespace(text=listing(104, 102, 103))):
             self.assertEqual([p['id'] for p in s.collect_new_posts(0)], [104])
 
+    def test_missing_or_empty_post_body_is_skipped(self):
+        post = {'id': 101, 'title': '글 101', 'link': 'https://www.inven.co.kr/board/wow/2972/101'}
+        with patch.object(s, 'fetch_with_retry', return_value=SimpleNamespace(text='<html><body><div id="powerbbsContent"></div></body></html>')):
+            self.assertIsNone(s.fetch_post_body(post))
+        with patch.object(s, 'fetch_with_retry', return_value=SimpleNamespace(text='<html><body>본문 선택자 없음</body></html>')):
+            self.assertIsNone(s.fetch_post_body(post))
+
+    def test_empty_body_post_is_skipped_and_next_post_is_processed(self):
+        posts = [
+            {'id': 101, 'title': '본문 없는 글', 'link': 'link101'},
+            {'id': 102, 'title': '정상 글', 'link': 'link102'},
+        ]
+        with patch.object(s, 'collect_new_posts', return_value=posts), \
+             patch.object(s, 'fetch_post_body', side_effect=[None, '정상 본문']), \
+             patch.object(s, 'send_discord_msg') as send:
+            self.assertEqual(s.main(), 0)
+        send.assert_called_once_with('정상 글', 'link102')
+        self.assertEqual(s.read_counter(s.LAST_ID_FILE), 102)
+        self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
+
     def test_delivery_failure_retries_unsent_posts_next_run(self):
         posts = [{'id': i, 'title': str(i), 'link': 'link'} for i in [101, 102, 103]]
         with patch.object(s, 'collect_new_posts', return_value=posts), patch.object(s, 'fetch_post_body', return_value='일반 본문'), patch.object(s, 'send_discord_msg', side_effect=[None, RuntimeError('HTTP 500')]):
