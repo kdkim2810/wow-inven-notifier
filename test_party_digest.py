@@ -57,16 +57,19 @@ class PartyDigestTests(unittest.TestCase):
         p.tick_and_maybe_send()
         self.assertEqual(json.loads(Path(p.STATE_FILE).read_text())["posts"], [{"id":1}])
 
-    def test_hourly_send_only_at_kst_top_of_hour(self):
+    def test_digest_sends_every_three_hours_kst(self):
         state = {}
-        utc_0000 = p.datetime(2026, 12, 17, 15, 0, tzinfo=p.timezone.utc)
-        utc_0015 = p.datetime(2026, 12, 17, 15, 15, tzinfo=p.timezone.utc)
-        utc_0100 = p.datetime(2026, 12, 17, 16, 0, tzinfo=p.timezone.utc)
-        self.assertTrue(p.is_hourly_send_time(state, utc_0000))
-        self.assertFalse(p.is_hourly_send_time(state, utc_0015))
-        state["last_sent_hour"] = "2026-12-18-00"
-        self.assertFalse(p.is_hourly_send_time(state, utc_0000))
-        self.assertTrue(p.is_hourly_send_time(state, utc_0100))
+        base = p.datetime(2026, 12, 17, 15, 0, tzinfo=p.timezone.utc)  # KST 00:00
+        for hour in (0, 3, 6, 9, 12, 15, 18, 21):
+            current = base + p.timedelta(hours=hour)
+            self.assertTrue(p.is_digest_send_time(state, current))
+            local = current.astimezone(p.timezone(p.timedelta(hours=9)))
+            state["last_sent_hour"] = local.strftime("%Y-%m-%d-%H")
+            self.assertFalse(p.is_digest_send_time(state, current))
+        self.assertFalse(p.is_digest_send_time({}, base + p.timedelta(hours=1)))
+        self.assertFalse(p.is_digest_send_time({}, base + p.timedelta(minutes=15)))
+        # 다음 날 00:00은 사용자 표기의 24:00과 동일하다.
+        self.assertTrue(p.is_digest_send_time({}, base + p.timedelta(hours=24)))
 
     def test_message_counts_categories_and_includes_empty_heartbeat(self):
         now = p.datetime.now(p.timezone.utc).isoformat()
@@ -86,10 +89,10 @@ class PartyDigestTests(unittest.TestCase):
         self.assertEqual(empty_posts, [])
         self.assertIn("새로 수집된 조건에 맞는 구인 글이 없습니다", empty)
 
-    def test_hourly_batch_sends_once_and_records_hour(self):
+    def test_three_hour_batch_sends_once_and_records_hour(self):
         with patch.dict(os.environ, {"DISCORD_PARTY_WEBHOOK":"https://example.invalid/webhook"}):
             with patch("requests.post") as post:
-                with patch.object(p, "current_kst_hour", return_value=(p.datetime(2026,12,18,0,0,tzinfo=p.timezone(p.timedelta(hours=9))), "2026-12-18-00")):
+                with patch.object(p, "current_kst_hour", return_value=(p.datetime(2026,12,18,3,0,tzinfo=p.timezone(p.timedelta(hours=9))), "2026-12-18-03")):
                     post.return_value.status_code = 204
                     state = {"posts":[{"id":1,"title":"키식스 법사 구인","link":"https://x","kind":"키식스","category":"키식스","status":"open","added_at":p.datetime.now(p.timezone.utc).isoformat()}]}
                     Path(p.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
@@ -97,7 +100,7 @@ class PartyDigestTests(unittest.TestCase):
                     post.assert_called_once()
                     saved = json.loads(Path(p.STATE_FILE).read_text())
                     self.assertEqual(saved["posts"], [])
-                    self.assertEqual(saved["last_sent_hour"], "2026-12-18-00")
+                    self.assertEqual(saved["last_sent_hour"], "2026-12-18-03")
 
 if __name__ == "__main__":
     unittest.main()
