@@ -21,6 +21,7 @@ class PartyDigestTests(unittest.TestCase):
     def test_ulatek_trial_requires_fee(self):
         self.assertIsNone(p.classify("울라텍 트라이 법사 구인", "원딜 구함"))
         self.assertEqual(p.classify("울라텍 트라이 법사 구인", "대타비 있음")["kind"], "울라텍")
+        self.assertIsNone(p.classify("울라텍 트라이 법사 구인", "대타비 없음"))
 
     def test_ulatek_known_clear_does_not_need_fee(self):
         self.assertEqual(p.classify("울라텍 올신화 법사 구인", "")["kind"], "울라텍")
