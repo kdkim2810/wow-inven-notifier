@@ -131,9 +131,11 @@ class ScraperTests(unittest.TestCase):
             {'id': 101, 'title': '삭제된 글', 'link': 'link101'},
             {'id': 102, 'title': '정상 글', 'link': 'link102'},
         ]
-        with patch.object(s, 'collect_new_posts', return_value=posts), \\
-             patch.object(s, 'fetch_post_body', side_effect=[s.PostNotFoundError('HTTP 404'), '정상 본문']), \\
-             patch.object(s, 'send_discord_msg') as send:
+        with (
+            patch.object(s, 'collect_new_posts', return_value=posts),
+            patch.object(s, 'fetch_post_body', side_effect=[s.PostNotFoundError('HTTP 404'), '정상 본문']),
+            patch.object(s, 'send_discord_msg') as send,
+        ):
             self.assertEqual(s.main(), 0)
         send.assert_called_once_with('정상 글', 'link102')
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 102)
