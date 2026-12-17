@@ -10,8 +10,8 @@ WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
 MENTION_ID = "829217044645281813"
 MAX_AGE_HOURS = 2
 
-RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한s*자리|자리s*있)", re.I)
-ROLE = re.compile(r"(법사|마법사|비법|비전법사|원딜|원거리s*딜러|근딜|딜러|딜s*아무나|아무s*딜|특임s*딜러|특임딜)", re.I)
+RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
+ROLE = re.compile(r"(법사|마법사|비법|비전법사|원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|특임\s*딜러|특임딜|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
 CUSTOMER_ONLY = re.compile(r"(손님\s*(모집|구함|구합니다|자리|팟)|손님팟\s*(판매|모집)|손님\s*자리)", re.I)
 CUSTOMER_WITH_ROLE = re.compile(r"(손님.{0,35}(법사|마법사|딜러|딜|원딜|근딜|특임)|(?:법사|마법사|딜러|딜|원딜|근딜|특임).{0,35}손님)", re.I)
 COMPLETED = re.compile(r"(구인\s*완료|모집\s*완료|인원\s*완료|마감|마감합니다|모집끝|구인끝|완료했습니다)", re.I)
