@@ -7,7 +7,7 @@ from datetime import datetime, timezone, timedelta
 CONTROL_FILE = Path("party_alert_control.json")
 STATE_FILE = Path("party_digest_state.json")
 WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
-MAX_AGE_HOURS = 2
+MAX_AGE_HOURS = 4
 
 RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
 ROLE = re.compile(r"(법사|마법사|비법|비전법사|원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|특임\s*딜러|특임딜|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
@@ -130,19 +130,19 @@ def current_kst_hour(now=None):
     current = (now or datetime.now(timezone.utc)).astimezone(kst)
     return current, current.strftime("%Y-%m-%d-%H")
 
-def is_hourly_send_time(state, now=None):
+def is_digest_send_time(state, now=None):
     current, hour_key = current_kst_hour(now)
-    # 15분 주기 cron의 매시 첫 실행(:00~:14)만 발송 대상으로 삼는다.
-    return current.minute < 15 and state.get("last_sent_hour") != hour_key
+    # 외부 15분 주기 cron 중 KST 3시간 간격(00, 03, ..., 21시)의 첫 실행만 발송한다.
+    return current.hour % 3 == 0 and current.minute < 15 and state.get("last_sent_hour") != hour_key
 
 def tick_and_maybe_send():
     if not enabled():
         print("파티 상세 알림 일시정지: 대기열 보존")
         return
     state = load_state()
-    if not is_hourly_send_time(state):
+    if not is_digest_send_time(state):
         current, _ = current_kst_hour()
-        print(f"파티 상세 집계 대기: 다음 정각 발송 (현재 KST {current:%H:%M})")
+        print(f"파티 상세 집계 대기: 다음 3시간 단위 발송 (현재 KST {current:%H:%M})")
         return
     _, hour_key = current_kst_hour()
     message, fresh = build_message(state["posts"])
@@ -159,7 +159,7 @@ def tick_and_maybe_send():
     state["posts"] = []
     state["last_sent_hour"] = hour_key
     save_state(state)
-    print(f"파티 상세 정각 모음 전송 성공: {len(fresh)}건 (KST {hour_key})")
+    print(f"파티 상세 3시간 모음 전송 성공: {len(fresh)}건 (KST {hour_key})")
 
 
 def test_webhook_once():
