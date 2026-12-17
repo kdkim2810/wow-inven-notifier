@@ -14,6 +14,7 @@ from urllib.parse import parse_qs, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
+import party_digest
 
 WEBHOOK_URL = os.environ.get('DISCORD_WEBHOOK')
 GMAIL_USER = os.environ.get('GMAIL_USER')
@@ -293,9 +294,11 @@ def main(dry_run=False):
             matched = matching_keywords(post['title'], body)
             if matched:
                 print(f"키워드 일치: {', '.join(matched)} (게시글 {post['id']})")
-            send_discord_msg(post['title'], post['link'], mention=bool(matched) and party_alert_enabled())
+            send_discord_msg(post['title'], post['link'], mention=False)
+            party_digest.add_post(post, body)
             # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
+        party_digest.tick_and_maybe_send()
         previous_failures = read_counter(FAIL_COUNT_FILE)
         if previous_failures >= FAIL_THRESHOLD and not send_recovery_email(previous_failures, len(new_posts)):
             print('복구 메일 발송 실패: 다음 실행에서 다시 시도합니다')
