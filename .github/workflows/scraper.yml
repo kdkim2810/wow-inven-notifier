@@ -62,7 +62,6 @@ jobs:
 
       - name: 크롤러 스크립트 실행
         id: scraper
-        continue-on-error: true
         if: github.event_name == 'workflow_dispatch' && !inputs.test_email
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
