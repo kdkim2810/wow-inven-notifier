@@ -104,22 +104,32 @@ def build_message(posts):
             lines.append(f"• **[{p['kind']}]** [{p['title']}]({p['link']})")
     return "\n".join(lines), fresh
 
+def current_kst_hour(now=None):
+    kst = timezone(timedelta(hours=9))
+    current = (now or datetime.now(timezone.utc)).astimezone(kst)
+    return current, current.strftime("%Y-%m-%d-%H")
+
+def is_hourly_send_time(state, now=None):
+    current, hour_key = current_kst_hour(now)
+    # 15분 주기 cron의 매시 첫 실행(:00~:14)만 발송 대상으로 삼는다.
+    return current.minute < 15 and state.get("last_sent_hour") != hour_key
+
 def tick_and_maybe_send():
     if not enabled():
         print("파티 상세 알림 일시정지: 대기열 보존")
         return
     state = load_state()
-    state["runs"] = int(state.get("runs", 0)) + 1
-    if state["runs"] < 4:
-        save_state(state)
-        print(f"파티 상세 집계 진행: {state['runs']}/4회")
+    if not is_hourly_send_time(state):
+        current, _ = current_kst_hour()
+        print(f"파티 상세 집계 대기: 다음 정각 발송 (현재 KST {current:%H:%M})")
         return
+    _, hour_key = current_kst_hour()
     message, fresh = build_message(state["posts"])
-    state["runs"] = 0
     state["posts"] = fresh
     if len(fresh) == 0:
+        state["last_sent_hour"] = hour_key
         save_state(state)
-        print("파티 상세 알림: 전송할 신규 구인 없음")
+        print("파티 상세 알림: 정각 집계 완료, 전송할 신규 구인 없음")
         return
     webhook = os.environ.get(WEBHOOK_ENV)
     if not webhook:
@@ -129,10 +139,11 @@ def tick_and_maybe_send():
                              timeout=(10, 30), allow_redirects=False)
     if not 200 <= response.status_code < 300:
         raise RuntimeError(f"파티 상세 웹훅 전송 실패: HTTP {response.status_code}")
-    # 발송 성공 후에만 해당 배치를 비운다.
+    # 발송 성공 후에만 해당 배치를 비우고 해당 시각의 중복 발송을 막는다.
     state["posts"] = []
+    state["last_sent_hour"] = hour_key
     save_state(state)
-    print(f"파티 상세 모음 전송 성공: {len(fresh)}건")
+    print(f"파티 상세 정각 모음 전송 성공: {len(fresh)}건 (KST {hour_key})")
 
 
 def test_webhook_once():
