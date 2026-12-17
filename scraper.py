@@ -154,13 +154,11 @@ def fetch_post_body(post):
                  '.content-inner', 'article')
     body = next((node for selector in selectors if (node := soup.select_one(selector)) is not None), None)
     if body is None:
-        raise RuntimeError(f"게시글 본문 파싱 실패: {post['id']} (상태 유지)")
+        return None
     for node in body.select('script, style, .comment, .comment-box, .reply, .reple'):
         node.decompose()
     text = ' '.join(body.get_text(' ', strip=True).split())
-    if not text:
-        raise RuntimeError(f"게시글 본문이 비어 있습니다: {post['id']} (상태 유지)")
-    return text
+    return text or None
 
 
 
@@ -284,9 +282,15 @@ def main(dry_run=False):
             raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
         for post in new_posts:
             body = fetch_post_body(post)
+            if body is None:
+                # 삭제/비공개/본문 구조 변경 등으로 내용을 읽을 수 없는 글은
+                # 해당 글만 건너뛰고 다음 글을 계속 처리한다.
+                print(f"::warning::게시글 본문을 확인할 수 없어 건너뜀: {post['id']}")
+                write_counter(LAST_ID_FILE, post['id'])
+                continue
             send_discord_msg(post['title'], post['link'])
             party_digest.add_post(post, body)
-            # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
+            # 알림 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
         previous_failures = read_counter(FAIL_COUNT_FILE)
