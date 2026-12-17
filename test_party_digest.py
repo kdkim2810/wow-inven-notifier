@@ -43,7 +43,7 @@ class PartyDigestTests(unittest.TestCase):
         for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "특임딜"):
             self.assertIsNotNone(p.classify(f"키식스 {role} 구인", ""))
 
-    def test_paused_queue_is_preserved(self):
+    def test_contextual_short_role_law(self):\n        self.assertIsNotNone(p.classify("키식스 법 한 자리 구함", ""))\n        self.assertIsNone(p.classify("키식스 법률 정보", "구인 공고를 찾습니다"))\n\n    def test_paused_queue_is_preserved(self):
         Path(p.STATE_FILE).write_text(json.dumps({"posts":[{"id":1}], "runs":2}), encoding="utf-8")
         Path(p.CONTROL_FILE).write_text('{"enabled": false}', encoding="utf-8")
         p.tick_and_maybe_send()
