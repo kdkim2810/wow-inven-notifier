@@ -10,6 +10,7 @@ on:
   push:
     paths:
       - scraper.py
+      - party_alert_control.json
       - test_scraper.py
       - save_state.sh
       - .github/workflows/scraper.yml
