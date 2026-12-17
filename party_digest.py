@@ -132,3 +132,25 @@ def tick_and_maybe_send():
     state["posts"] = []
     save_state(state)
     print(f"파티 상세 모음 전송 성공: {len(fresh)}건")
+
+
+def test_webhook_once():
+    flag = Path("party_webhook_test.json")
+    try:
+        config = json.loads(flag.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return
+    except (OSError, ValueError):
+        raise RuntimeError("파티 웹훅 테스트 설정 파일 손상")
+    if config.get("pending") is not True:
+        return
+    webhook = os.environ.get(WEBHOOK_ENV)
+    if not webhook:
+        raise RuntimeError("DISCORD_PARTY_WEBHOOK Secret 누락: 연결 테스트 보류")
+    import requests
+    response = requests.post(webhook, json={"content": "✅ #파찾-상세 웹훅 연결 테스트 성공", "allowed_mentions": {"parse": []}},
+                             timeout=(10, 30), allow_redirects=False)
+    if not 200 <= response.status_code < 300:
+        raise RuntimeError(f"파티 웹훅 연결 테스트 실패: HTTP {response.status_code}")
+    flag.write_text(json.dumps({"pending": False}, ensure_ascii=False, indent=2), encoding="utf-8")
+    print("파티 상세 채널 실제 웹훅 발송 테스트 성공")
