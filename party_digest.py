@@ -45,8 +45,18 @@ def classify(title, body):
             return None
         if not TRIAL.search(text) and not KNOWN_CLEAR.search(text):
             return None
+    if is_keysix:
+        category = "키식스"
+    elif re.search(r"178", text, re.I):
+        category = "울라텍 · 178"
+    elif re.search(r"올신화", text, re.I):
+        category = "울라텍 · 올신화"
+    elif re.search(r"올킬", text, re.I):
+        category = "울라텍 · 올킬"
+    else:
+        category = "울라텍 · 트라이"
     return {"status": "completed" if COMPLETED.search(title) else "open",
-            "kind": "울라텍" if is_ulatek else "키식스"}
+            "kind": "울라텍" if is_ulatek else "키식스", "category": category}
 
 def load_state():
     try:
@@ -94,13 +104,25 @@ def build_message(posts):
             continue
     active = [p for p in fresh if p["status"] == "open"]
     done = [p for p in fresh if p["status"] == "completed"]
-    lines = ["📣 **파티 구인 상세 모음**", f"집계: 최근 1시간 내 수집 / 총 {len(fresh)}건"]
+    ulatek = [p for p in fresh if p.get("kind") == "울라텍"]
+    keysix = [p for p in fresh if p.get("kind") == "키식스"]
+    lines = [
+        "📣 **파티 구인 상세 모음**",
+        f"📊 **최근 수집 현황: 총 {len(fresh)}건**",
+        f"• 울라텍 계열: **{len(ulatek)}건**",
+        f"  └ 올신화 {sum(p.get('category') == '울라텍 · 올신화' for p in ulatek)}건 / 178 {sum(p.get('category') == '울라텍 · 178' for p in ulatek)}건 / 올킬 {sum(p.get('category') == '울라텍 · 올킬' for p in ulatek)}건 / 트라이 {sum(p.get('category') == '울라텍 · 트라이' for p in ulatek)}건",
+        f"• 키식스: **{len(keysix)}건**",
+        f"• 모집 중 {len(active)}건 / 구인 완료 {len(done)}건",
+    ]
     for label, group in (("🟢 모집 중", active), ("⚪ 구인 완료 · 하단 별도", done)):
         if not group:
             continue
         lines += ["", f"**{label} ({len(group)}건)**"]
         for p in group:
-            lines.append(f"• **[{p['kind']}]** [{p['title']}]({p['link']})")
+            category = p.get("category", p.get("kind", "기타"))
+            lines.append(f"• **[{category}]** [{p['title']}]({p['link']})")
+    if not fresh:
+        lines += ["", "현재 새로 수집된 조건에 맞는 구인 글이 없습니다."]
     return "\n".join(lines), fresh
 
 def current_kst_hour(now=None):
@@ -125,11 +147,6 @@ def tick_and_maybe_send():
     _, hour_key = current_kst_hour()
     message, fresh = build_message(state["posts"])
     state["posts"] = fresh
-    if len(fresh) == 0:
-        state["last_sent_hour"] = hour_key
-        save_state(state)
-        print("파티 상세 알림: 정각 집계 완료, 전송할 신규 구인 없음")
-        return
     webhook = os.environ.get(WEBHOOK_ENV)
     if not webhook:
         raise RuntimeError("DISCORD_PARTY_WEBHOOK Secret 누락 또는 Actions 환경변수 미설정")
