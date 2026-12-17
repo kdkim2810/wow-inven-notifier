@@ -19,6 +19,7 @@ ULATEK = re.compile(r"(울라텍|울라.?텍)", re.I)
 KEYSIX = re.compile(r"(키식스|키\s*식스)", re.I)
 TRIAL = re.compile(r"(트라이|학습|연습|진도팟)", re.I)
 TRIAL_FEE = re.compile(r"(대타비|대타\s*비|대타\s*비용|대타비용|대타\s*페이|대타페이|용병비|용병\s*비|교체비|교체\s*비)", re.I)
+NO_TRIAL_FEE = re.compile(r"(대타비\s*(없음|없습니다|미정|X|x)|대타\s*비용\s*(없음|없습니다|미정)|용병비\s*(없음|없습니다|미정)|교체비\s*(없음|없습니다|미정)|대타비\s*미포함)", re.I)
 KNOWN_CLEAR = re.compile(r"(올킬|178|올신화)", re.I)
 DISCUSSION = re.compile(r"(질문|후기|공략|팁|정보|토론|어떻게|가능한가요|추천)", re.I)
 
@@ -41,7 +42,7 @@ def classify(title, body):
     if not (is_ulatek or is_keysix):
         return None
     if is_ulatek:
-        if TRIAL.search(text) and not TRIAL_FEE.search(text):
+        if TRIAL.search(text) and (not TRIAL_FEE.search(text) or NO_TRIAL_FEE.search(text)):
             return None
         if not TRIAL.search(text) and not KNOWN_CLEAR.search(text):
             return None
