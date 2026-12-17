@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 523404,
+      "title": "[레이드] 오늘(18일)9~1시 4탐 178+@(올킬) 흑마특임 구합니다.",
+      "link": "https://www.inven.co.kr/board/wow/2972/523404",
+      "added_at": "2026-12-17T23:45:37.574569+00:00",
+      "status": "open",
+      "kind": "울라텍",
+      "category": "울라텍 · 178"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-18-06"
 }
