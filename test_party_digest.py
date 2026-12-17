@@ -25,6 +25,9 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_ulatek_known_clear_does_not_need_fee(self):
         self.assertEqual(p.classify("울라텍 올신화 법사 구인", "")["kind"], "울라텍")
+        self.assertEqual(p.classify("울라텍 올신화 법사 구인", "")["category"], "울라텍 · 올신화")
+        self.assertEqual(p.classify("울라텍 178 법사 구인", "")["category"], "울라텍 · 178")
+        self.assertEqual(p.classify("울라텍 올킬 법사 구인", "")["category"], "울라텍 · 올킬")
         self.assertIsNone(p.classify("울라텍 파티 법사 구인", ""))
 
     def test_keysix_requires_actual_role_and_recruitment(self):
@@ -65,12 +68,30 @@ class PartyDigestTests(unittest.TestCase):
         self.assertFalse(p.is_hourly_send_time(state, utc_0000))
         self.assertTrue(p.is_hourly_send_time(state, utc_0100))
 
+    def test_message_counts_categories_and_includes_empty_heartbeat(self):
+        now = p.datetime.now(p.timezone.utc).isoformat()
+        posts = [
+            {"id":1,"title":"울라텍 올신화 법사 구인","link":"https://x/1","kind":"울라텍","category":"울라텍 · 올신화","status":"open","added_at":now},
+            {"id":2,"title":"울라텍 178 원딜 구인","link":"https://x/2","kind":"울라텍","category":"울라텍 · 178","status":"open","added_at":now},
+            {"id":3,"title":"키식스 법사 구인","link":"https://x/3","kind":"키식스","category":"키식스","status":"completed","added_at":now},
+        ]
+        message, fresh = p.build_message(posts)
+        self.assertEqual(len(fresh), 3)
+        self.assertIn("울라텍 계열: **2건**", message)
+        self.assertIn("키식스: **1건**", message)
+        self.assertIn("올신화 1건", message)
+        self.assertIn("178 1건", message)
+        self.assertIn("구인 완료", message)
+        empty, empty_posts = p.build_message([])
+        self.assertEqual(empty_posts, [])
+        self.assertIn("새로 수집된 조건에 맞는 구인 글이 없습니다", empty)
+
     def test_hourly_batch_sends_once_and_records_hour(self):
         with patch.dict(os.environ, {"DISCORD_PARTY_WEBHOOK":"https://example.invalid/webhook"}):
             with patch("requests.post") as post:
                 with patch.object(p, "current_kst_hour", return_value=(p.datetime(2026,12,18,0,0,tzinfo=p.timezone(p.timedelta(hours=9))), "2026-12-18-00")):
                     post.return_value.status_code = 204
-                    state = {"posts":[{"id":1,"title":"키식스 법사 구인","link":"https://x","kind":"키식스","status":"open","added_at":p.datetime.now(p.timezone.utc).isoformat()}]}
+                    state = {"posts":[{"id":1,"title":"키식스 법사 구인","link":"https://x","kind":"키식스","category":"키식스","status":"open","added_at":p.datetime.now(p.timezone.utc).isoformat()}]}
                     Path(p.STATE_FILE).write_text(json.dumps(state), encoding="utf-8")
                     p.tick_and_maybe_send()
                     post.assert_called_once()
