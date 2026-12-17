@@ -29,6 +29,27 @@ class ScraperTests(unittest.TestCase):
         self.webhook.stop()
         os.chdir(self.cwd)
         self.directory.cleanup()
+    def test_party_alert_control_enabled_and_disabled(self):
+        Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{"enabled": true}', encoding='utf-8')
+        self.assertTrue(s.party_alert_enabled())
+        Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{"enabled": false}', encoding='utf-8')
+        self.assertFalse(s.party_alert_enabled())
+
+    def test_party_alert_control_fails_closed_when_missing_or_invalid(self):
+        Path(s.PARTY_ALERT_CONTROL_FILE).unlink(missing_ok=True)
+        self.assertFalse(s.party_alert_enabled())
+        Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{broken', encoding='utf-8')
+        self.assertFalse(s.party_alert_enabled())
+
+    def test_paused_party_alert_keeps_normal_notification_without_mention(self):
+        Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{"enabled": false}', encoding='utf-8')
+        post = {'id': 101, 'title': '키식스 법사 구인', 'link': 'https://www.inven.co.kr/board/wow/2972/101'}
+        with patch.object(s, 'collect_new_posts', return_value=[post]), \
+             patch.object(s, 'fetch_post_body', return_value='키식스 법사 구인'), \
+             patch.object(s, 'send_discord_msg') as send:
+            self.assertEqual(s.main(), 0)
+        send.assert_called_once_with(post['title'], post['link'], mention=False)
+
     def test_recovery_sends_once_and_resets_count(self):
         Path(s.FAIL_COUNT_FILE).write_text('3')
         with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_recovery_email', return_value=True) as mail:
