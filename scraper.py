@@ -296,7 +296,7 @@ def main(dry_run=False):
             matched = matching_keywords(post['title'], body)
             if matched:
                 print(f"키워드 일치: {', '.join(matched)} (게시글 {post['id']})")
-            send_discord_msg(post['title'], post['link'], mention=False)
+            send_discord_msg(post['title'], post['link'], mention=bool(matched))
             party_digest.add_post(post, body)
             # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
