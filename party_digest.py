@@ -1,0 +1,134 @@
+import json
+import os
+import re
+from pathlib import Path
+from datetime import datetime, timezone, timedelta
+
+CONTROL_FILE = Path("party_alert_control.json")
+STATE_FILE = Path("party_digest_state.json")
+WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
+MENTION_ID = "829217044645281813"
+MAX_AGE_HOURS = 2
+
+RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한s*자리|자리s*있)", re.I)
+ROLE = re.compile(r"(법사|마법사|비법|비전법사|원딜|원거리s*딜러|근딜|딜러|딜s*아무나|아무s*딜|특임s*딜러|특임딜)", re.I)
+CUSTOMER_ONLY = re.compile(r"(손님\s*(모집|구함|구합니다|자리|팟)|손님팟\s*(판매|모집)|손님\s*자리)", re.I)
+CUSTOMER_WITH_ROLE = re.compile(r"(손님.{0,35}(법사|마법사|딜러|딜|원딜|근딜|특임)|(?:법사|마법사|딜러|딜|원딜|근딜|특임).{0,35}손님)", re.I)
+COMPLETED = re.compile(r"(구인\s*완료|모집\s*완료|인원\s*완료|마감|마감합니다|모집끝|구인끝|완료했습니다)", re.I)
+ULATEK = re.compile(r"(울라텍|울라.?텍)", re.I)
+KEYSIX = re.compile(r"(키식스|키\s*식스)", re.I)
+TRIAL = re.compile(r"(트라이|학습|연습|진도팟)", re.I)
+TRIAL_FEE = re.compile(r"(대타비|대타\s*비|대타\s*비용|대타비용|대타\s*페이|대타페이|용병비|용병\s*비|교체비|교체\s*비)", re.I)
+KNOWN_CLEAR = re.compile(r"(올킬|178|올신화)", re.I)
+DISCUSSION = re.compile(r"(질문|후기|공략|팁|정보|토론|어떻게|가능한가요|추천)", re.I)
+
+def enabled():
+    try:
+        return json.loads(CONTROL_FILE.read_text(encoding="utf-8")).get("enabled") is True
+    except (OSError, ValueError, AttributeError):
+        return False
+
+def classify(title, body):
+    text = f"{title} {body}"
+    if not RECRUIT.search(text) or not ROLE.search(text):
+        return None
+    if DISCUSSION.search(title) and not re.search(r"(구함|구인|모집|구합니다|모십니다)", title):
+        return None
+    if CUSTOMER_ONLY.search(text) and not CUSTOMER_WITH_ROLE.search(text):
+        return None
+    is_ulatek = bool(ULATEK.search(text))
+    is_keysix = bool(KEYSIX.search(text))
+    if not (is_ulatek or is_keysix):
+        return None
+    if is_ulatek:
+        if TRIAL.search(text) and not TRIAL_FEE.search(text):
+            return None
+        if not TRIAL.search(text) and not KNOWN_CLEAR.search(text):
+            return None
+    return {"status": "completed" if COMPLETED.search(title) else "open",
+            "kind": "울라텍" if is_ulatek else "키식스"}
+
+def load_state():
+    try:
+        state = json.loads(STATE_FILE.read_text(encoding="utf-8"))
+        if not isinstance(state, dict) or not isinstance(state.get("posts", []), list):
+            raise ValueError("invalid state")
+        return state
+    except FileNotFoundError:
+        return {"posts": [], "runs": 0}
+    except (OSError, ValueError):
+        # 손상 상태를 임의 초기화하면 누락될 수 있으므로 실행을 중단한다.
+        raise RuntimeError("파티 알림 대기열 상태 파일 손상")
+
+def save_state(state):
+    temp = STATE_FILE.with_suffix(".tmp")
+    temp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(STATE_FILE)
+
+def add_post(post, body):
+    if not enabled():
+        return
+    match = classify(post.get("title", ""), body)
+    if not match:
+        return
+    state = load_state()
+    if any(str(item.get("id")) == str(post.get("id")) for item in state["posts"]):
+        return
+    state["posts"].append({"id": post["id"], "title": post["title"][:250],
+                           "link": post["link"], "added_at": datetime.now(timezone.utc).isoformat(),
+                           **match})
+    save_state(state)
+    print(f"파티 상세 대기열 추가: {post['id']} ({match['kind']}, {match['status']})")
+
+def build_message(posts):
+    now = datetime.now(timezone.utc)
+    fresh = []
+    for item in posts:
+        try:
+            created = datetime.fromisoformat(item["added_at"])
+            if created.tzinfo is None:
+                created = created.replace(tzinfo=timezone.utc)
+            if now - created <= timedelta(hours=MAX_AGE_HOURS):
+                fresh.append(item)
+        except (KeyError, ValueError, TypeError):
+            continue
+    active = [p for p in fresh if p["status"] == "open"]
+    done = [p for p in fresh if p["status"] == "completed"]
+    lines = ["📣 **파티 구인 상세 모음**", f"집계: 최근 1시간 내 수집 / 총 {len(fresh)}건"]
+    for label, group in (("🟢 모집 중", active), ("⚪ 구인 완료 · 하단 별도", done)):
+        if not group:
+            continue
+        lines += ["", f"**{label} ({len(group)}건)**"]
+        for p in group:
+            lines.append(f"• **[{p['kind']}]** [{p['title']}]({p['link']})")
+    return "\n".join(lines), fresh
+
+def tick_and_maybe_send():
+    if not enabled():
+        print("파티 상세 알림 일시정지: 대기열 보존")
+        return
+    state = load_state()
+    state["runs"] = int(state.get("runs", 0)) + 1
+    if state["runs"] < 4:
+        save_state(state)
+        print(f"파티 상세 집계 진행: {state['runs']}/4회")
+        return
+    message, fresh = build_message(state["posts"])
+    state["runs"] = 0
+    state["posts"] = fresh
+    if len(fresh) == 0:
+        save_state(state)
+        print("파티 상세 알림: 전송할 신규 구인 없음")
+        return
+    webhook = os.environ.get(WEBHOOK_ENV)
+    if not webhook:
+        raise RuntimeError("DISCORD_PARTY_WEBHOOK Secret 누락 또는 Actions 환경변수 미설정")
+    import requests
+    response = requests.post(webhook, json={"content": message, "allowed_mentions": {"parse": []}},
+                             timeout=(10, 30), allow_redirects=False)
+    if not 200 <= response.status_code < 300:
+        raise RuntimeError(f"파티 상세 웹훅 전송 실패: HTTP {response.status_code}")
+    # 발송 성공 후에만 해당 배치를 비운다.
+    state["posts"] = []
+    save_state(state)
+    print(f"파티 상세 모음 전송 성공: {len(fresh)}건")
