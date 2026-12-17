@@ -47,6 +47,10 @@ def write_counter(path, value):
     temporary.replace(path)
 
 
+class PostNotFoundError(RuntimeError):
+    """A single board post disappeared or became unavailable (HTTP 404)."""
+
+
 def fetch_with_retry(url, retries=4, delay=15):
     if retries < 1:
         raise ValueError('인벤 요청 횟수는 1 이상이어야 합니다')
@@ -66,6 +70,8 @@ def fetch_with_retry(url, retries=4, delay=15):
             transient = isinstance(exc, (requests.Timeout, requests.ConnectionError))
             if isinstance(exc, requests.exceptions.SSLError):
                 transient = False
+            if status == 404:
+                raise PostNotFoundError('게시글 상세 페이지 없음: HTTP 404') from None
             if status is not None:
                 transient = status in (408, 429) or 500 <= status < 600
             if not transient:
@@ -281,7 +287,14 @@ def main(dry_run=False):
         if not WEBHOOK_URL:
             raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
         for post in new_posts:
-            body = fetch_post_body(post)
+            try:
+                body = fetch_post_body(post)
+            except PostNotFoundError:
+                # 목록에는 있었지만 상세 진입 전에 삭제/비공개 처리된 글은
+                # 해당 글만 건너뛰고 체크포인트를 전진시켜 나머지 글을 처리한다.
+                print(f"::warning::게시글 상세 페이지가 HTTP 404로 사라져 건너뜀: {post['id']}", flush=True)
+                write_counter(LAST_ID_FILE, post['id'])
+                continue
             if body is None:
                 # 삭제/비공개/본문 구조 변경 등으로 내용을 읽을 수 없는 글은
                 # 해당 글만 건너뛰고 다음 글을 계속 처리한다.
