@@ -44,8 +44,29 @@ class PartyDigestTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
 
     def test_role_vocabulary(self):
-        for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "특임딜"):
+        for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "딜", "특임딜", "탱커", "탱1", "죽탱", "냥꾼", "전클", "힐사제", "조드", "악딜"):
             self.assertIsNotNone(p.classify(f"키식스 {role} 구인", ""))
+
+    def test_real_inven_post_523394_implicit_178_raid(self):
+        title = "일월화 낮 올신파티모집"
+        body = "12월 20일 14:00 178후 희망넴드/없으면 골렘잡고 마무리 : 법사\\n12월 21일 14:00 178후 희망넴드 : 조드\\n12월 22일 14:00 : 탱1 / 악딜"
+        result = p.classify(title, body)
+        self.assertEqual(result["kind"], "울라텍")
+        self.assertEqual(result["category"], "울라텍 · 178")
+
+    def test_real_inven_post_523375_ulatek_reclear(self):
+        title = "신화) 토 8시 4탐 1,7,8,2 탱1, 법1 모십니다. 울라텍 리클팟"
+        body = "콘텐츠: 맹독 심연 (신화)\\n목표: 울라텍 8넴\\n모집 자리: 탱커, 비전 마법사\\n울라텍 이지보스 컷 1,7,8 하고 2상자"
+        result = p.classify(title, body)
+        self.assertEqual(result["kind"], "울라텍")
+        self.assertEqual(result["category"], "울라텍 · 리클")
+
+    def test_real_inven_post_523335_178_class_roles(self):
+        title = "일] 19시출 신화 178@(2상) 죽탱, 딜, 힐사제 구인합니다."
+        body = "진행: 178 숏컷 + @로 2상(울라텍 킬 4주 차)\\n구인 클래스\\n탱커: 죽탱\\n딜러: 냥꾼1, 전클1\\n힐러: 힐사제"
+        result = p.classify(title, body)
+        self.assertEqual(result["kind"], "울라텍")
+        self.assertEqual(result["category"], "울라텍 · 178")
 
     def test_contextual_short_role_law(self):
         self.assertIsNotNone(p.classify("키식스 법 한 자리 구함", ""))
