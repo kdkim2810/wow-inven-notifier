@@ -24,8 +24,6 @@ LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
 FAIL_THRESHOLD = 3
 MAX_PAGES = 20
-KEYWORDS = ('법', '키식스')
-DISCORD_MENTION_USER_ID = '829217044645281813'
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
 
@@ -183,18 +181,11 @@ def party_alert_enabled():
 
 
 
-def matching_keywords(title, body):
-    combined = f'{title} {body}'.casefold()
-    return [keyword for keyword in KEYWORDS if keyword.casefold() in combined]
-
-
-def send_discord_msg(title, link, mention=False):
+def send_discord_msg(title, link):
     if not WEBHOOK_URL:
         raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
     data = {'content': f'🚨 **새로운 파티글이 올라왔습니다!**\n[{''.join(chr(92)+c if c in '[]'+chr(92) else c for c in title[:700])}]({link})',
-            'allowed_mentions': {'parse': [], 'users': [DISCORD_MENTION_USER_ID]}}
-    if mention:
-        data['content'] = f'<@{DISCORD_MENTION_USER_ID}>\n' + data['content']
+            'allowed_mentions': {'parse': []}}
     for attempt in range(3):
         try:
             response = requests.post(WEBHOOK_URL, json=data, timeout=(10, 30), allow_redirects=False)
@@ -293,10 +284,7 @@ def main(dry_run=False):
             raise RuntimeError('DISCORD_WEBHOOK 설정 누락')
         for post in new_posts:
             body = fetch_post_body(post)
-            matched = matching_keywords(post['title'], body)
-            if matched:
-                print(f"키워드 일치: {', '.join(matched)} (게시글 {post['id']})")
-            send_discord_msg(post['title'], post['link'], mention=bool(matched))
+            send_discord_msg(post['title'], post['link'])
             party_digest.add_post(post, body)
             # 현재 수집 주기에서 새로 발견한 글만 검사한다. 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
