@@ -7,7 +7,6 @@ from datetime import datetime, timezone, timedelta
 CONTROL_FILE = Path("party_alert_control.json")
 STATE_FILE = Path("party_digest_state.json")
 WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
-MENTION_ID = "829217044645281813"
 MAX_AGE_HOURS = 2
 
 RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
