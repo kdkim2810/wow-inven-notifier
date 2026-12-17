@@ -41,14 +41,14 @@ class ScraperTests(unittest.TestCase):
         Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{broken', encoding='utf-8')
         self.assertFalse(s.party_alert_enabled())
 
-    def test_paused_party_digest_does_not_disable_existing_keyword_mention(self):
+    def test_paused_party_digest_does_not_affect_regular_notifications(self):
         Path(s.PARTY_ALERT_CONTROL_FILE).write_text('{"enabled": false}', encoding='utf-8')
         post = {'id': 101, 'title': '키식스 법사 구인', 'link': 'https://www.inven.co.kr/board/wow/2972/101'}
         with patch.object(s, 'collect_new_posts', return_value=[post]), \
              patch.object(s, 'fetch_post_body', return_value='키식스 법사 구인'), \
              patch.object(s, 'send_discord_msg') as send:
             self.assertEqual(s.main(), 0)
-        send.assert_called_once_with(post['title'], post['link'], mention=True)
+        send.assert_called_once_with(post['title'], post['link'])
 
     def test_recovery_sends_once_and_resets_count(self):
         Path(s.FAIL_COUNT_FILE).write_text('3')
@@ -149,7 +149,7 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s.requests, 'post', side_effect=[limited, SimpleNamespace(status_code=204)]) as send, patch.object(s.time, 'sleep'):
             s.send_discord_msg('title', 'link')
             self.assertEqual(send.call_count, 2)
-            self.assertEqual(send.call_args.kwargs['json']['allowed_mentions'], {'parse': [], 'users': [s.DISCORD_MENTION_USER_ID]})
+            self.assertEqual(send.call_args.kwargs['json']['allowed_mentions'], {'parse': []})
 
     def test_network_exception_does_not_expose_webhook(self):
         with patch.object(s.requests, 'post', side_effect=requests.ConnectionError('secret-url')):
