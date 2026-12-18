@@ -38,7 +38,7 @@ def mage_eligibility(title, body):
         return "include"
     classes = CLASS_NAMES.findall(text)
     if classes:
-        if CLASS_ROLE_CONTEXT.search(text):
+        if CLASS_ROLE_CONTEXT.search(text) or CLASS_NAMES.search(title):
             return "exclude"
         return "review"
     if GENERAL_MAGE_ROLES.search(text):
@@ -129,6 +129,11 @@ def add_post(post, body):
     if not enabled():
         return
     title = post.get("title", "")
+    text = f"{title} {body or ''}"
+    if NEXT_SEASON.search(text) or not RECRUIT.search(text) or not ROLE.search(text):
+        return
+    if not (ULATEK.search(text) or KNOWN_CLEAR.search(text) or REKILL.search(text) or KEYSIX.search(text)):
+        return
     eligibility = mage_eligibility(title, body)
     if eligibility == "review":
         queue = load_review_queue()
