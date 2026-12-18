@@ -174,13 +174,18 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 103)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
 
-    def test_failure_email_only_at_threshold(self):
-        with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('인벤 접속 실패')), patch.object(s, 'send_fail_email') as email:
+    def test_failure_email_sent_once_at_first_failure(self):
+        with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')), patch.object(s, 'send_fail_email') as email:
             for _ in range(5):
                 self.assertEqual(s.main(), 1)
             self.assertEqual(email.call_count, 1)
-            self.assertEqual(email.call_args.args[0], 3)
+            self.assertEqual(email.call_args.args[0], 1)
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 100)
+
+    def test_failure_email_subject_contains_specific_timeout_cause(self):
+        with patch.object(s, 'send_email', return_value=True) as send:
+            s.send_fail_email(1, '인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')
+        self.assertIn('인벤 접속 시간 초과', send.call_args.args[0])
 
     def test_dry_run_does_not_send_or_write(self):
         with patch.object(s, 'collect_new_posts', return_value=[{'id': 101}]), patch.object(s, 'send_discord_msg') as send:
