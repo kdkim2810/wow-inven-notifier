@@ -270,7 +270,7 @@ def send_fail_email(fail_count, reason):
         cause = '인벤 접속 차단(HTTP 403)'
     elif 'HTTP 429' in reason:
         cause = '인벤 요청 제한(HTTP 429)'
-    elif (status := re.search(r'HTTP (\\d{3})', reason)):
+    elif (status := re.search('HTTP ([0-9]{3})', reason)):
         code = int(status.group(1))
         cause = f'인벤 서버 오류(HTTP {code})' if code >= 500 else f'HTTP 요청 오류({code})'
     else:
