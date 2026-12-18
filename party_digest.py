@@ -27,7 +27,7 @@ MAGE_TERMS = re.compile(r"(비전\s*법사|마법사|법사|비법|화법|냉법
 MAGE_EXCLUDED = re.compile(r"(?:법사|마법사|비법|화법|냉법)\s*(?:제외|불가|X|x|안\s*받|안받)", re.I)
 GENERAL_MAGE_ROLES = re.compile(r"(원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|특임\s*딜러|특임딜|전클)", re.I)
 CLASS_NAMES = re.compile(r"(사냥꾼|냥꾼|조드|야드|수드|회드|도적|흑마|죽탱|혈죽|냉죽|부죽|보기|전탱|무전|분전|악딜|풍운|양조|운무|고술|정술|복술|신기|신사|수사|암사|징기|기원사|증강|황폐|파멸)", re.I)
-CLASS_ROLE_CONTEXT = re.compile(r"(구인\s*클래스|모집\s*클래스|딜러\s*[:：]|원딜\s*[:：]|근딜\s*[:：]|탱커?\s*[:：]|힐러\s*[:：]|구인\s*자리|모집\s*자리)", re.I)
+CLASS_ROLE_CONTEXT = re.compile(r"(구인\s*클래스|모집\s*클래스|딜러\s*[:：]|원딜\s*[:：]|근딜\s*[:：]|탱커?\s*[:：]|힐러\s*[:：]|구인\s*자리|모집\s*자리)", re.I)\nCLASS_ONLY_HINT = re.compile(r"(만\s*(?:모집|구인|받|가능|충원)?|전용|한정)", re.I)
 
 def mage_eligibility(title, body):
     """Return include/exclude/review for Mage-focused party recruitment."""
@@ -38,7 +38,7 @@ def mage_eligibility(title, body):
         return "include"
     classes = CLASS_NAMES.findall(text)
     if classes:
-        if CLASS_ROLE_CONTEXT.search(text) or CLASS_NAMES.search(title):
+        if CLASS_ROLE_CONTEXT.search(text) or CLASS_NAMES.search(title) or CLASS_ONLY_HINT.search(text):
             return "exclude"
         return "review"
     if GENERAL_MAGE_ROLES.search(text):
