@@ -60,7 +60,7 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_ambiguous_class_mentions_are_archived_with_full_body(self):
         post = {"id": 123, "title": "키식스 딜러 모집", "link": "https://inven.example/123"}
-        body = "세부 모집 조건\n가능 클래스 확인 필요\n일정은 추후 공지"
+        body = "냥꾼 조드도 가능 여부 확인 필요\n일정은 추후 공지"
         p.add_post(post, body)
         queue = json.loads(Path("party_review_queue.json").read_text(encoding="utf-8"))
         self.assertEqual(len(queue["posts"]), 1)
