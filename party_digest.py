@@ -135,6 +135,10 @@ def add_post(post, body):
         return
     if not (ULATEK.search(text) or KNOWN_CLEAR.search(text) or REKILL.search(text) or KEYSIX.search(text)):
         return
+    if DISCUSSION.search(title) and not re.search(r"(구함|구인|모집|구합니다|모십니다)", title):
+        return
+    if CUSTOMER_ONLY.search(text) and not CUSTOMER_WITH_ROLE.search(text):
+        return
     eligibility = mage_eligibility(title, body)
     if eligibility == "review":
         queue = load_review_queue()
