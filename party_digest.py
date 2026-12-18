@@ -23,6 +23,27 @@ NO_TRIAL_FEE = re.compile(r"(대타비\s*(없음|없습니다|미정|X|x)|대타
 KNOWN_CLEAR = re.compile(r"(올킬|178|올신화|올신)", re.I)
 REKILL = re.compile(r"(리클|리클팟|재클|재진행)", re.I)
 DISCUSSION = re.compile(r"(질문|후기|공략|팁|정보|토론|어떻게|가능한가요|추천)", re.I)
+MAGE_TERMS = re.compile(r"(비전\s*법사|마법사|법사|비법|화법|냉법)", re.I)
+MAGE_EXCLUDED = re.compile(r"(?:법사|마법사|비법|화법|냉법)\s*(?:제외|불가|X|x|안\s*받|안받)", re.I)
+GENERAL_MAGE_ROLES = re.compile(r"(원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|특임\s*딜러|특임딜|전클)", re.I)
+CLASS_NAMES = re.compile(r"(사냥꾼|냥꾼|조드|야드|수드|회드|도적|흑마|죽탱|혈죽|냉죽|부죽|보기|전탱|무전|분전|악딜|풍운|양조|운무|고술|정술|복술|신기|신사|수사|암사|징기|기원사|증강|황폐|파멸)", re.I)
+CLASS_ROLE_CONTEXT = re.compile(r"(구인\s*클래스|모집\s*클래스|딜러\s*[:：]|원딜\s*[:：]|근딜\s*[:：]|탱커?\s*[:：]|힐러\s*[:：]|구인\s*자리|모집\s*자리)", re.I)
+
+def mage_eligibility(title, body):
+    """Return include/exclude/review for Mage-focused party recruitment."""
+    text = f"{title} {body or ''}"
+    if MAGE_EXCLUDED.search(text):
+        return "exclude"
+    if MAGE_TERMS.search(text) or re.search(r"전클", text, re.I):
+        return "include"
+    classes = CLASS_NAMES.findall(text)
+    if classes:
+        if CLASS_ROLE_CONTEXT.search(text):
+            return "exclude"
+        return "review"
+    if GENERAL_MAGE_ROLES.search(text):
+        return "include"
+    return "review"
 
 def enabled():
     try:
@@ -36,6 +57,8 @@ def classify(title, body):
     if NEXT_SEASON.search(text):
         return None
     if not RECRUIT.search(text) or not ROLE.search(text):
+        return None
+    if mage_eligibility(title, body) != "include":
         return None
     if DISCUSSION.search(title) and not re.search(r"(구함|구인|모집|구합니다|모십니다)", title):
         return None
@@ -84,10 +107,47 @@ def save_state(state):
     temp.write_text(json.dumps(state, ensure_ascii=False, indent=2), encoding="utf-8")
     temp.replace(STATE_FILE)
 
+def load_review_queue():
+    path = Path("party_review_queue.json")
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(data, dict) or not isinstance(data.get("posts", []), list):
+            raise ValueError("invalid review queue")
+        return data
+    except FileNotFoundError:
+        return {"posts": []}
+    except (OSError, ValueError):
+        raise RuntimeError("파찾 상세 검토 보관함 파일 손상")
+
+def save_review_queue(queue):
+    path = Path("party_review_queue.json")
+    temp = path.with_suffix(".tmp")
+    temp.write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
+    temp.replace(path)
+
 def add_post(post, body):
     if not enabled():
         return
-    match = classify(post.get("title", ""), body)
+    title = post.get("title", "")
+    eligibility = mage_eligibility(title, body)
+    if eligibility == "review":
+        queue = load_review_queue()
+        if not any(str(item.get("id")) == str(post.get("id")) for item in queue["posts"]):
+            queue["posts"].append({
+                "id": post.get("id"),
+                "title": title,
+                "body": body or "",
+                "link": post.get("link", ""),
+                "added_at": datetime.now(timezone.utc).isoformat(),
+                "reason": "모집 대상 클래스에 법사 포함 여부를 자동 판별하기 어려움"
+            })
+            save_review_queue(queue)
+            print(f"파찾 상세 수동 검토 보관: {post.get('id')}")
+        return
+    if eligibility == "exclude":
+        print(f"파찾 상세 제외(법사 모집 대상 아님): {post.get('id')}")
+        return
+    match = classify(title, body)
     if not match:
         return
     state = load_state()
