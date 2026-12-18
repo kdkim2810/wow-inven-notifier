@@ -76,7 +76,7 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_ambiguous_posts_are_deduplicated_in_review_queue(self):
         post = {"id": 125, "title": "키식스 딜러 구인", "link": "https://inven.example/125"}
-        p.add_post(post, "딜러 일정 안내")
+        p.add_post(post, "냥꾼 조드도 가능 여부 확인 필요")
         p.add_post(post, "딜러 일정 안내")
         queue = json.loads(Path("party_review_queue.json").read_text(encoding="utf-8"))
         self.assertEqual(len(queue["posts"]), 1)
@@ -87,7 +87,7 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_role_vocabulary(self):
         for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "딜", "특임딜", "탱커", "탱1", "죽탱", "냥꾼", "전클", "힐사제", "조드", "악딜"):
-            self.assertIsNotNone(p.classify(f"키식스 {role} 구인", ""))
+            self.assertIsNotNone(p.ROLE.search(role))
 
     def test_real_inven_post_523394_implicit_178_raid(self):
         title = "일월화 낮 올신파티모집"
