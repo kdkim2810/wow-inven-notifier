@@ -39,6 +39,12 @@ class PartyDigestTests(unittest.TestCase):
         self.assertIsNone(p.classify("울라텍 손님 모집합니다", ""))
         self.assertIsNotNone(p.classify("울라텍 올신화 손님 2명 포함, 법사 한 자리 구함", ""))
 
+    def test_next_season_recruitment_is_excluded(self):
+        self.assertIsNone(p.classify("3시즌 키식스 법사 구인", ""))
+        self.assertIsNone(p.classify("키식스 법사 구인", "3시즌부터 함께하실 분 모집"))
+        self.assertIsNone(p.classify("울라텍 올신화 법사 구인", "다음 3 시즌 인원 충원"))
+        self.assertIsNotNone(p.classify("키식스 법사 구인", "이번 시즌 고정 인원 모집"))
+
     def test_completed_is_separate_bottom_group(self):
         result = p.classify("키식스 법사 구인완료", "")
         self.assertEqual(result["status"], "completed")
