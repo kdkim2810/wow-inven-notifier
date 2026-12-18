@@ -22,6 +22,7 @@ GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD')
 BOARD_URL = 'https://www.inven.co.kr/board/wow/2972'
 LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
+FAIL_ALERT_SENT_FILE = 'fail_alert_sent.txt'
 MAX_PAGES = 20
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
@@ -325,10 +326,12 @@ def main(dry_run=False):
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
         previous_failures = read_counter(FAIL_COUNT_FILE)
-        if previous_failures >= 1 and not send_recovery_email(previous_failures, len(new_posts)):
+        alert_was_sent = read_counter(FAIL_ALERT_SENT_FILE) == 1
+        if previous_failures >= 1 and alert_was_sent and not send_recovery_email(previous_failures, len(new_posts)):
             print('복구 메일 발송 실패: 다음 실행에서 다시 시도합니다')
             return 0
         write_counter(FAIL_COUNT_FILE, 0)
+        write_counter(FAIL_ALERT_SENT_FILE, 0)
         return 0
     except Exception as exc:
         if isinstance(exc, RuntimeError) and str(exc) == '인벤 서버 점검 중':
@@ -340,8 +343,9 @@ def main(dry_run=False):
             try:
                 fail_count = read_counter(FAIL_COUNT_FILE) + 1
                 write_counter(FAIL_COUNT_FILE, fail_count)
-                if fail_count == 1:
-                    send_fail_email(fail_count, reason)
+                if read_counter(FAIL_ALERT_SENT_FILE) != 1:
+                    if send_fail_email(fail_count, reason):
+                        write_counter(FAIL_ALERT_SENT_FILE, 1)
             except (OSError, ValueError, RuntimeError):
                 print('실패 횟수 저장 불가: 기존 상태 파일을 보존합니다')
         return 1
