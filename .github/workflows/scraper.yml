@@ -88,4 +88,4 @@ jobs:
 
       - name: 변경된 상태 파일 저장 (커밋 & 푸시)
         if: always() && github.event_name == 'workflow_dispatch' && !inputs.test_email
-        run: bash save_state.sh last_id.txt fail_count.txt fail_alert_sent.txt party_digest_state.json party_webhook_test.json
+        run: bash save_state.sh last_id.txt fail_count.txt fail_alert_sent.txt party_digest_state.json party_review_queue.json party_webhook_test.json
