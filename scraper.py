@@ -22,7 +22,6 @@ GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD')
 BOARD_URL = 'https://www.inven.co.kr/board/wow/2972'
 LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
-FAIL_EMAIL_ON_FIRST_FAILURE = True
 MAX_PAGES = 20
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
@@ -264,7 +263,7 @@ def send_fail_email(fail_count, reason):
         cause = '인벤 접속 차단(HTTP 403)'
     elif 'HTTP 429' in reason:
         cause = '인벤 요청 제한(HTTP 429)'
-    elif re.search(r'HTTP 5\\d\\d', reason):
+    elif re.search(r'HTTP 5\d\d', reason):
         cause = '인벤 서버 오류'
     elif '디스코드' in reason or 'DISCORD' in reason:
         cause = '디스코드 알림 전송 실패'
