@@ -45,6 +45,42 @@ class PartyDigestTests(unittest.TestCase):
         self.assertIsNone(p.classify("울라텍 올신화 법사 구인", "다음 3 시즌 인원 충원"))
         self.assertIsNotNone(p.classify("키식스 법사 구인", "이번 시즌 고정 인원 모집"))
 
+    def test_mage_eligibility_accepts_generic_roles_and_mage(self):
+        for title in ("키식스 딜러 구인", "울라텍 원딜1 모집", "키식스 전클 구함", "울라텍 법사 구인"):
+            self.assertEqual(p.mage_eligibility(title, ""), "include")
+
+    def test_mage_eligibility_excludes_explicit_non_mage_class_roster(self):
+        self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "딜러: 냥꾼1, 조드1"), "exclude")
+        self.assertEqual(p.mage_eligibility("키식스 원딜 모집", "구인 클래스: 사냥꾼, 조드"), "exclude")
+        self.assertEqual(p.mage_eligibility("키식스 법사 제외 딜러 구인", ""), "exclude")
+
+    def test_mage_eligibility_keeps_any_class_and_mage_roster(self):
+        self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "딜러: 냥꾼1, 전클1"), "include")
+        self.assertEqual(p.mage_eligibility("울라텍 원딜 구인", "원딜: 조드1, 법사1"), "include")
+
+    def test_ambiguous_class_mentions_are_archived_with_full_body(self):
+        post = {"id": 123, "title": "키식스 딜러 모집", "link": "https://inven.example/123"}
+        body = "세부 모집 조건\n가능 클래스 확인 필요\n일정은 추후 공지"
+        p.add_post(post, body)
+        queue = json.loads(Path("party_review_queue.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(queue["posts"]), 1)
+        self.assertEqual(queue["posts"][0]["title"], post["title"])
+        self.assertEqual(queue["posts"][0]["body"], body)
+        self.assertEqual(queue["posts"][0]["id"], 123)
+
+    def test_explicit_non_mage_roster_is_not_added_to_digest_or_review(self):
+        post = {"id": 124, "title": "키식스 딜러 구인", "link": "https://inven.example/124"}
+        p.add_post(post, "딜러: 냥꾼1, 조드1")
+        self.assertEqual(json.loads(Path(p.STATE_FILE).read_text())["posts"], [])
+        self.assertFalse(Path("party_review_queue.json").exists())
+
+    def test_ambiguous_posts_are_deduplicated_in_review_queue(self):
+        post = {"id": 125, "title": "키식스 딜러 구인", "link": "https://inven.example/125"}
+        p.add_post(post, "딜러 일정 안내")
+        p.add_post(post, "딜러 일정 안내")
+        queue = json.loads(Path("party_review_queue.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(queue["posts"]), 1)
+
     def test_completed_is_separate_bottom_group(self):
         result = p.classify("키식스 법사 구인완료", "")
         self.assertEqual(result["status"], "completed")
