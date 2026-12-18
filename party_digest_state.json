@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 523469,
+      "title": "[레이드] 12/26(토) 21시 4탐 맹독 신화 올킬 / 딜힐 구인",
+      "link": "https://www.inven.co.kr/board/wow/2972/523469",
+      "added_at": "2026-12-18T14:45:35.101634+00:00",
+      "status": "open",
+      "kind": "울라텍",
+      "category": "울라텍 · 올킬"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-18-21"
 }
