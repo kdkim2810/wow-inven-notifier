@@ -22,7 +22,7 @@ GMAIL_APP_PASSWORD = os.environ.get('GMAIL_APP_PASSWORD')
 BOARD_URL = 'https://www.inven.co.kr/board/wow/2972'
 LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
-FAIL_THRESHOLD = 3
+FAIL_EMAIL_ON_FIRST_FAILURE = True
 MAX_PAGES = 20
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
@@ -256,7 +256,26 @@ def send_fail_email(fail_count, reason):
     repo = os.environ.get('GITHUB_REPOSITORY', 'kdkim2810/wow-inven-notifier')
     run_id = os.environ.get('GITHUB_RUN_ID')
     url = f'https://github.com/{repo}/actions/runs/{run_id}' if run_id else f'https://github.com/{repo}/actions'
-    subject = f"[{'테스트/실패' if reason.startswith('[테스트]') else '실패'}] 인벤 스크래퍼 | {stage} | 연속 {fail_count}회"
+    if 'ConnectTimeout' in reason or 'ReadTimeout' in reason or 'Timeout' in reason:
+        cause = '인벤 접속 시간 초과'
+    elif 'ConnectionError' in reason or '접속 실패' in reason:
+        cause = '인벤 연결 실패'
+    elif 'HTTP 403' in reason:
+        cause = '인벤 접속 차단(HTTP 403)'
+    elif 'HTTP 429' in reason:
+        cause = '인벤 요청 제한(HTTP 429)'
+    elif re.search(r'HTTP 5\\d\\d', reason):
+        cause = '인벤 서버 오류'
+    elif '디스코드' in reason or 'DISCORD' in reason:
+        cause = '디스코드 알림 전송 실패'
+    elif '파싱' in reason or '게시글' in reason or '목록' in reason:
+        cause = '게시판 파싱 오류'
+    elif '상태' in reason or 'ID' in reason or '파일' in reason:
+        cause = '상태 파일 오류'
+    else:
+        cause = stage + ' 오류'
+    prefix = '테스트 실패' if reason.startswith('[테스트]') else '실패'
+    subject = f'[{prefix}] 인벤 스크래퍼 | {cause} | 연속 {fail_count}회'
     body = (f'상태: 연속 {fail_count}회 실패\n중단 단계: {stage}\n확인된 오류: {reason}\n'
             f'확인할 사항: {guidance}\n다음 실행: 처리 지점을 유지하고 다시 확인합니다.\n실행 상세: {url}')
     sent = send_email(subject, body)
@@ -307,7 +326,7 @@ def main(dry_run=False):
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
         previous_failures = read_counter(FAIL_COUNT_FILE)
-        if previous_failures >= FAIL_THRESHOLD and not send_recovery_email(previous_failures, len(new_posts)):
+        if previous_failures >= 1 and not send_recovery_email(previous_failures, len(new_posts)):
             print('복구 메일 발송 실패: 다음 실행에서 다시 시도합니다')
             return 0
         write_counter(FAIL_COUNT_FILE, 0)
@@ -322,7 +341,7 @@ def main(dry_run=False):
             try:
                 fail_count = read_counter(FAIL_COUNT_FILE) + 1
                 write_counter(FAIL_COUNT_FILE, fail_count)
-                if fail_count == FAIL_THRESHOLD:
+                if fail_count == 1:
                     send_fail_email(fail_count, reason)
             except (OSError, ValueError, RuntimeError):
                 print('실패 횟수 저장 불가: 기존 상태 파일을 보존합니다')
