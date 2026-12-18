@@ -52,7 +52,7 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_mage_eligibility_excludes_explicit_non_mage_class_roster(self):
         self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "딜러: 냥꾼1, 조드1"), "exclude")
-        self.assertEqual(p.mage_eligibility("키식스 원딜 모집", "구인 클래스: 사냥꾼, 조드"), "exclude")
+        self.assertEqual(p.mage_eligibility("키식스 원딜 모집", "구인 클래스: 사냥꾼, 조드"), "exclude")\n        self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "냥꾼 조드만 받습니다"), "exclude")
         self.assertEqual(p.mage_eligibility("키식스 법사 제외 딜러 구인", ""), "exclude")
 
     def test_mage_eligibility_keeps_any_class_and_mage_roster(self):
