@@ -23,7 +23,7 @@ NO_TRIAL_FEE = re.compile(r"(대타비\s*(없음|없습니다|미정|X|x)|대타
 KNOWN_CLEAR = re.compile(r"(올킬|178|올신화|올신)", re.I)
 REKILL = re.compile(r"(리클|리클팟|재클|재진행)", re.I)
 DISCUSSION = re.compile(r"(질문|후기|공략|팁|정보|토론|어떻게|가능한가요|추천)", re.I)
-MAGE_TERMS = re.compile(r"(비전\s*법사|마법사|법사|비법|화법|냉법)", re.I)
+MAGE_TERMS = re.compile(r"(비전\s*법사|마법사|법사|비법|화법|냉법|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
 MAGE_EXCLUDED = re.compile(r"(?:법사|마법사|비법|화법|냉법)\s*(?:제외|불가|X|x|안\s*받|안받)", re.I)
 GENERAL_MAGE_ROLES = re.compile(r"(원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|특임\s*딜러|특임딜|전클)", re.I)
 CLASS_NAMES = re.compile(r"(사냥꾼|냥꾼|조드|야드|수드|회드|도적|흑마|죽탱|혈죽|냉죽|부죽|보기|전탱|무전|분전|악딜|풍운|양조|운무|고술|정술|복술|신기|신사|수사|암사|징기|기원사|증강|황폐|파멸)", re.I)
