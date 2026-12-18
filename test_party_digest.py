@@ -46,6 +46,7 @@ class PartyDigestTests(unittest.TestCase):
         self.assertIsNotNone(p.classify("키식스 법사 구인", "이번 시즌 고정 인원 모집"))
 
     def test_mage_eligibility_accepts_generic_roles_and_mage(self):
+        self.assertEqual(p.mage_eligibility("울라텍 법1 모십니다", ""), "include")
         for title in ("키식스 딜러 구인", "울라텍 원딜1 모집", "키식스 전클 구함", "울라텍 법사 구인"):
             self.assertEqual(p.mage_eligibility(title, ""), "include")
 
