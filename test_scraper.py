@@ -190,6 +190,16 @@ class ScraperTests(unittest.TestCase):
             s.send_fail_email(1, '인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')
         self.assertIn('인벤 접속 시간 초과', send.call_args.args[0])
 
+    def test_failure_email_subject_classifies_http_server_error(self):
+        with patch.object(s, 'send_email', return_value=True) as send:
+            s.send_fail_email(1, 'HTTP 503')
+        self.assertIn('인벤 서버 오류(HTTP 503)', send.call_args.args[0])
+
+    def test_failure_email_subject_classifies_discord_error(self):
+        with patch.object(s, 'send_email', return_value=True) as send:
+            s.send_fail_email(1, '디스코드 전송 실패: HTTP 500')
+        self.assertIn('디스코드 알림 전송 실패', send.call_args.args[0])
+
     def test_dry_run_does_not_send_or_write(self):
         with patch.object(s, 'collect_new_posts', return_value=[{'id': 101}]), patch.object(s, 'send_discord_msg') as send:
             self.assertEqual(s.main(dry_run=True), 0)
