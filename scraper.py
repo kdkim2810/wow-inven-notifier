@@ -256,7 +256,13 @@ def send_fail_email(fail_count, reason):
     repo = os.environ.get('GITHUB_REPOSITORY', 'kdkim2810/wow-inven-notifier')
     run_id = os.environ.get('GITHUB_RUN_ID')
     url = f'https://github.com/{repo}/actions/runs/{run_id}' if run_id else f'https://github.com/{repo}/actions'
-    if 'ConnectTimeout' in reason or 'ReadTimeout' in reason or 'Timeout' in reason:
+    if '디스코드' in reason or 'DISCORD' in reason:
+        cause = '디스코드 알림 전송 실패'
+    elif '파싱' in reason or '게시글' in reason or '목록' in reason:
+        cause = '게시판 파싱 오류'
+    elif '상태' in reason or 'ID' in reason or '파일' in reason:
+        cause = '상태 파일 오류'
+    elif 'ConnectTimeout' in reason or 'ReadTimeout' in reason or 'Timeout' in reason:
         cause = '인벤 접속 시간 초과'
     elif 'ConnectionError' in reason or '접속 실패' in reason:
         cause = '인벤 연결 실패'
@@ -264,14 +270,9 @@ def send_fail_email(fail_count, reason):
         cause = '인벤 접속 차단(HTTP 403)'
     elif 'HTTP 429' in reason:
         cause = '인벤 요청 제한(HTTP 429)'
-    elif re.search(r'HTTP 5\d\d', reason):
-        cause = '인벤 서버 오류'
-    elif '디스코드' in reason or 'DISCORD' in reason:
-        cause = '디스코드 알림 전송 실패'
-    elif '파싱' in reason or '게시글' in reason or '목록' in reason:
-        cause = '게시판 파싱 오류'
-    elif '상태' in reason or 'ID' in reason or '파일' in reason:
-        cause = '상태 파일 오류'
+    elif (status := re.search(r'HTTP (\\d{3})', reason)):
+        code = int(status.group(1))
+        cause = f'인벤 서버 오류(HTTP {code})' if code >= 500 else f'HTTP 요청 오류({code})'
     else:
         cause = stage + ' 오류'
     prefix = '테스트 실패' if reason.startswith('[테스트]') else '실패'
