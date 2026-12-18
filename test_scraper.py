@@ -52,14 +52,17 @@ class ScraperTests(unittest.TestCase):
 
     def test_recovery_sends_once_and_resets_count(self):
         Path(s.FAIL_COUNT_FILE).write_text('3')
+        Path(s.FAIL_ALERT_SENT_FILE).write_text('1')
         with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_recovery_email', return_value=True) as mail:
             self.assertEqual(s.main(), 0)
             self.assertEqual(s.main(), 0)
             mail.assert_called_once_with(3, 0)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
+        self.assertEqual(s.read_counter(s.FAIL_ALERT_SENT_FILE), 0)
 
     def test_recovery_email_retries_after_failure(self):
         Path(s.FAIL_COUNT_FILE).write_text('3')
+        Path(s.FAIL_ALERT_SENT_FILE).write_text('1')
         with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_recovery_email', side_effect=[False, True]) as mail:
             self.assertEqual(s.main(), 0)
             self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 3)
@@ -175,11 +178,11 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
 
     def test_failure_email_sent_once_at_first_failure(self):
-        with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')), patch.object(s, 'send_fail_email') as email:
+        with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')), patch.object(s, 'send_email', return_value=True) as email:
             for _ in range(5):
                 self.assertEqual(s.main(), 1)
             self.assertEqual(email.call_count, 1)
-            self.assertEqual(email.call_args.args[0], 1)
+            self.assertIn('인벤 접속 시간 초과', email.call_args.args[0])
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 100)
 
     def test_failure_email_subject_contains_specific_timeout_cause(self):
