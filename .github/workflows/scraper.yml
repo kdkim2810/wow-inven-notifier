@@ -1,4 +1,4 @@
-name: WoW Inven Scraper
+name: WoW Inven Scraper # mage-eligibility-regression
 
 on:
   workflow_dispatch:
