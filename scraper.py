@@ -139,7 +139,7 @@ def collect_new_posts(last_id):
     previous_min = None
     for page in range(1, MAX_PAGES + 1):
         url = BOARD_URL if page == 1 else f'{BOARD_URL}?page={page}'
-        batch = parse_posts(fetch_with_retry(url).text)
+        batch = parse_posts(fetch_with_retry(url, retries=5).text)
         print(f'목록 {page}쪽: {len(batch)}개, ID {batch[0]["id"]}~{batch[-1]["id"]}')
         posts.update((post['id'], post) for post in batch if post['id'] > last_id)
         if last_id == 0 or batch[0]['id'] <= last_id:
@@ -153,7 +153,7 @@ def collect_new_posts(last_id):
 
 
 def fetch_post_body(post):
-    response = fetch_with_retry(post['link'])
+    response = fetch_with_retry(post['link'], retries=5)
     soup = BeautifulSoup(response.text, 'html.parser')
     selectors = ('#powerbbsContent', '#articleContent', '.articleMain',
                  '.article-content', '.articleContent', '.board-content',
