@@ -1,24 +1,5 @@
 {
-  "posts": [
-    {
-      "id": 523508,
-      "title": "[레이드] 일요일 2시 신화 178 후 앞넴 법사 구인합니다",
-      "link": "https://www.inven.co.kr/board/wow/2972/523508",
-      "added_at": "2026-12-19T06:15:37.390706+00:00",
-      "status": "open",
-      "kind": "울라텍",
-      "category": "키식스"
-    },
-    {
-      "id": 523494,
-      "title": "신화) 8시 4탐 1,7,8,2 가실 힐 or 원딜1(알특임) 모셔요",
-      "link": "https://www.inven.co.kr/board/wow/2972/523494",
-      "added_at": "2026-12-19T06:24:00+00:00",
-      "status": "open",
-      "kind": "울라텍",
-      "category": "울라텍 · 기타(지정 넴드)"
-    }
-  ],
+  "posts": [],
   "runs": 1,
-  "last_sent_hour": "2026-12-19-15"
+  "last_sent_hour": "2026-12-19-18"
 }
