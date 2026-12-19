@@ -91,6 +91,18 @@ class PartyDigestTests(unittest.TestCase):
         for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "딜", "특임딜", "탱커", "탱1", "죽탱", "냥꾼", "전클", "힐사제", "조드", "악딜"):
             self.assertIsNotNone(p.ROLE.search(role))
 
+    def test_real_inven_post_523494_is_collected(self):
+        title = "신화) 8시 4탐 1,7,8,2 가실 힐 or 원딜1(알특임) 모셔요"
+        body = "안녕하세요, 혹한의빙룡-아즈샤라 입니다. ■ 모집 내용 콘텐츠: 맹독 심연 (신화) 목표: 울라텍 8넴 요구 아이템 레벨: 335+ 소속 공대: Team MSN 현재 인원: 19명 일정: 12/19(토) 오후 8:00 · 4시간 모집 자리: 힐러 / 딜러 (알특임) 파티 소개: 울라텍 이지보스 컷 1,7,8 하고 2상자 ㄱㄱ"
+        result = p.classify(title, body)
+        self.assertEqual(result["kind"], "울라텍")
+        self.assertEqual(result["category"], "울라텍 · 기타(지정 넴드)")
+        post = {"id": 523494, "title": title, "link": "https://www.inven.co.kr/board/wow/2972/523494"}
+        p.add_post(post, body)
+        state = json.loads(Path(p.STATE_FILE).read_text(encoding="utf-8"))
+        self.assertEqual([item["id"] for item in state["posts"]], [523494])
+        self.assertFalse(Path("party_review_queue.json").exists())
+
     def test_real_inven_post_523394_implicit_178_raid(self):
         title = "일월화 낮 올신파티모집"
         body = "12월 20일 14:00 178후 희망넴드/없으면 골렘잡고 마무리 : 법사\\n12월 21일 14:00 178후 희망넴드 : 조드\\n12월 22일 14:00 : 탱1 / 악딜"
