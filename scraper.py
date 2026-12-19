@@ -10,7 +10,7 @@ from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from html import escape
 from pathlib import Path
-from urllib.parse import parse_qs, urljoin, urlparse
+from urllib.parse import parse_qs, quote, urljoin, urlparse
 
 import requests
 from bs4 import BeautifulSoup
@@ -51,7 +51,7 @@ class PostNotFoundError(RuntimeError):
     """A single board post disappeared or became unavailable (HTTP 404)."""
 
 
-def fetch_with_retry(url, retries=4, delay=15):
+def fetch_with_retry(url, retries=4, delay=15, proxy_fallback=False):
     if retries < 1:
         raise ValueError('인벤 요청 횟수는 1 이상이어야 합니다')
     last_reason = '원인 미확인'
@@ -89,6 +89,20 @@ def fetch_with_retry(url, retries=4, delay=15):
                         wait = max(wait, retry_after)
                 print(f'{wait:.1f}초 후 인벤 재접속', flush=True)
                 time.sleep(wait)
+    if proxy_fallback and last_reason in ('ConnectTimeout', 'ConnectionError'):
+        # GitHub-hosted runner에서 Inven 원본 호스트로 가는 연결이 막히거나
+        # 간헐적으로 타임아웃될 때, 공개 게시판 URL만 읽기 전용 중계 경로로 재시도한다.
+        proxy_url = 'https://api.allorigins.win/raw?url=' + quote(url, safe='')
+        print('인벤 원본 직접 접속 실패: 대체 읽기 경로로 재시도', flush=True)
+        try:
+            response = requests.get(proxy_url, headers=HEADERS, timeout=(15, 30))
+            response.raise_for_status()
+            print(f'인벤 대체 경로 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
+            return response
+        except requests.RequestException as exc:
+            raise RuntimeError(
+                f'인벤 직접 접속 {retries}회 실패({last_reason}), 대체 경로 실패({type(exc).__name__})'
+            ) from None
     raise RuntimeError(f'인벤 접속 실패: {retries}회 재시도 소진, 최종 원인 {last_reason}')
 
 
@@ -139,7 +153,7 @@ def collect_new_posts(last_id):
     previous_min = None
     for page in range(1, MAX_PAGES + 1):
         url = BOARD_URL if page == 1 else f'{BOARD_URL}?page={page}'
-        batch = parse_posts(fetch_with_retry(url, retries=5).text)
+        batch = parse_posts(fetch_with_retry(url, retries=5, proxy_fallback=True).text)
         print(f'목록 {page}쪽: {len(batch)}개, ID {batch[0]["id"]}~{batch[-1]["id"]}')
         posts.update((post['id'], post) for post in batch if post['id'] > last_id)
         if last_id == 0 or batch[0]['id'] <= last_id:
@@ -153,7 +167,7 @@ def collect_new_posts(last_id):
 
 
 def fetch_post_body(post):
-    response = fetch_with_retry(post['link'], retries=5)
+    response = fetch_with_retry(post['link'], retries=5, proxy_fallback=True)
     soup = BeautifulSoup(response.text, 'html.parser')
     selectors = ('#powerbbsContent', '#articleContent', '.articleMain',
                  '.article-content', '.articleContent', '.board-content',
