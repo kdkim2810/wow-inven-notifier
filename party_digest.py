@@ -9,7 +9,7 @@ STATE_FILE = Path("party_digest_state.json")
 WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
 MAX_AGE_HOURS = 4
 
-RECRUIT = re.compile(r"(구함|구인|모집|자리|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
+RECRUIT = re.compile(r"(구함|구인|모집|자리|모셔요|모셔|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
 NEXT_SEASON = re.compile(r"(3\s*시즌)", re.I)
 ROLE = re.compile(r"(?:법사|마법사|비법|비전\s*법사|화법|냉법|원딜|원거리\s*딜러|근딜|딜러|딜\s*아무나|아무\s*딜|(?<![가-힣])딜(?![가-힣])|특임\s*딜러|특임딜|탱커|탱[0-9]?|죽탱|보기|전탱|악탱|양조|수드|혈죽|힐러|힐사제|신사|수사|회드|운무|복술|신기|보존|냥꾼|사냥꾼|조드|야드|흑마|전클|악딜|풍운|고술|정술|암사|암흑사제|징기|무전|분전|냉죽|부죽|도적|기원사|증강|황폐|파멸|법[0-9]+|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
 CUSTOMER_ONLY = re.compile(r"(손님\s*(모집|구함|구합니다|자리|팟)|손님팟\s*(판매|모집)|손님\s*자리)", re.I)
@@ -21,6 +21,7 @@ TRIAL = re.compile(r"(트라이|학습|연습|진도팟)", re.I)
 TRIAL_FEE = re.compile(r"(대타비|대타\s*비|대타\s*비용|대타비용|대타\s*페이|대타페이|용병비|용병\s*비|교체비|교체\s*비)", re.I)
 NO_TRIAL_FEE = re.compile(r"(대타비\s*(없음|없습니다|미정|X|x)|대타\s*비용\s*(없음|없습니다|미정)|용병비\s*(없음|없습니다|미정)|교체비\s*(없음|없습니다|미정)|대타비\s*미포함)", re.I)
 KNOWN_CLEAR = re.compile(r"(올킬|178|올신화|올신)", re.I)
+ULATEK_ROUTE = re.compile(r"1\s*[,./+ㆍ ]\s*7\s*[,./+ㆍ ]\s*8(?:\s*[,./+ㆍ ]\s*2)?", re.I)
 REKILL = re.compile(r"(리클|리클팟|재클|재진행)", re.I)
 DISCUSSION = re.compile(r"(질문|후기|공략|팁|정보|토론|어떻게|가능한가요|추천)", re.I)
 MAGE_TERMS = re.compile(r"(비전\s*법사|마법사|법사|비법|화법|냉법|법[0-9]+|법(?=\s*(?:구함|구인|모집|자리|한\s*자리)))", re.I)
@@ -67,14 +68,15 @@ def classify(title, body):
         return None
     # 178/올신/올킬은 현재 울라텍 레이드의 통용 구인 표기이므로
     # 게시글에 보스 이름(울라텍)이 직접 적히지 않아도 분류한다.
-    is_ulatek = bool(ULATEK.search(text) or KNOWN_CLEAR.search(text) or (REKILL.search(text) and re.search(r"(?:1\s*[,./+ㆍ ]\s*7|이지보스|넴드)", text, re.I)))
+    is_route = bool(ULATEK_ROUTE.search(text))
+    is_ulatek = bool(ULATEK.search(text) or KNOWN_CLEAR.search(text) or is_route or (REKILL.search(text) and re.search(r"(?:1\s*[,./+ㆍ ]\s*7|이지보스|넴드)", text, re.I)))
     is_keysix = bool(KEYSIX.search(text))
     if not (is_ulatek or is_keysix):
         return None
     if is_ulatek:
         if TRIAL.search(text) and (not TRIAL_FEE.search(text) or NO_TRIAL_FEE.search(text)):
             return None
-        if not TRIAL.search(text) and not KNOWN_CLEAR.search(text) and not REKILL.search(text):
+        if not TRIAL.search(text) and not KNOWN_CLEAR.search(text) and not REKILL.search(text) and not is_route:
             return None
     if is_keysix:
         category = "키식스"
@@ -86,6 +88,8 @@ def classify(title, body):
         category = "울라텍 · 올킬"
     elif REKILL.search(text):
         category = "울라텍 · 리클"
+    elif is_route:
+        category = "울라텍 · 기타(지정 넴드)"
     else:
         category = "울라텍 · 트라이"
     return {"status": "completed" if COMPLETED.search(title) else "open",
@@ -189,7 +193,7 @@ def build_message(posts):
         "📣 **파티 구인 상세 모음**",
         f"📊 **최근 수집 현황: 총 {len(fresh)}건**",
         f"• 울라텍 계열: **{len(ulatek)}건**",
-        f"  └ 올신화 {sum(p.get('category') == '울라텍 · 올신화' for p in ulatek)}건 / 178 {sum(p.get('category') == '울라텍 · 178' for p in ulatek)}건 / 올킬 {sum(p.get('category') == '울라텍 · 올킬' for p in ulatek)}건 / 리클 {sum(p.get('category') == '울라텍 · 리클' for p in ulatek)}건 / 트라이 {sum(p.get('category') == '울라텍 · 트라이' for p in ulatek)}건",
+        f"  └ 올신화 {sum(p.get('category') == '울라텍 · 올신화' for p in ulatek)}건 / 178 {sum(p.get('category') == '울라텍 · 178' for p in ulatek)}건 / 올킬 {sum(p.get('category') == '울라텍 · 올킬' for p in ulatek)}건 / 지정 넴드 {sum(p.get('category') == '울라텍 · 기타(지정 넴드)' for p in ulatek)}건 / 리클 {sum(p.get('category') == '울라텍 · 리클' for p in ulatek)}건 / 트라이 {sum(p.get('category') == '울라텍 · 트라이' for p in ulatek)}건",
         f"• 키식스: **{len(keysix)}건**",
         f"• 모집 중 {len(active)}건 / 구인 완료 {len(done)}건",
     ]
