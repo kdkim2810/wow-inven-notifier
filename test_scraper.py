@@ -50,25 +50,15 @@ class ScraperTests(unittest.TestCase):
             self.assertEqual(s.main(), 0)
         send.assert_called_once_with(post['title'], post['link'])
 
-    def test_recovery_sends_once_and_resets_count(self):
+    def test_recovery_resets_failure_state_without_sending_email(self):
         Path(s.FAIL_COUNT_FILE).write_text('3')
         Path(s.FAIL_ALERT_SENT_FILE).write_text('1')
-        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_recovery_email', return_value=True) as mail:
+        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_email') as mail:
             self.assertEqual(s.main(), 0)
             self.assertEqual(s.main(), 0)
-            mail.assert_called_once_with(3, 0)
+            mail.assert_not_called()
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
         self.assertEqual(s.read_counter(s.FAIL_ALERT_SENT_FILE), 0)
-
-    def test_recovery_email_retries_after_failure(self):
-        Path(s.FAIL_COUNT_FILE).write_text('3')
-        Path(s.FAIL_ALERT_SENT_FILE).write_text('1')
-        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_recovery_email', side_effect=[False, True]) as mail:
-            self.assertEqual(s.main(), 0)
-            self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 3)
-            self.assertEqual(s.main(), 0)
-            self.assertEqual(mail.call_count, 2)
-        self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
 
     def test_html_email_escapes_input_and_has_plain_alternative(self):
         with patch.object(s, 'GMAIL_USER', 'test@example.com'), patch.object(s, 'GMAIL_APP_PASSWORD', 'test'), patch.object(s.smtplib, 'SMTP_SSL') as smtp:
@@ -170,7 +160,7 @@ class ScraperTests(unittest.TestCase):
             self.assertEqual(s.main(), 1)
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 101)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 1)
-        with patch.object(s, 'collect_new_posts', return_value=posts[1:]) as collect, patch.object(s, 'fetch_post_body', return_value='일반 본문'), patch.object(s, 'send_discord_msg') as send, patch.object(s, 'send_recovery_email', return_value=True):
+        with patch.object(s, 'collect_new_posts', return_value=posts[1:]) as collect, patch.object(s, 'fetch_post_body', return_value='일반 본문'), patch.object(s, 'send_discord_msg') as send:
             self.assertEqual(s.main(), 0)
             collect.assert_called_once_with(101)
             self.assertEqual(send.call_count, 2)
