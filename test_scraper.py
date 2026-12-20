@@ -325,6 +325,39 @@ class ScraperTests(unittest.TestCase):
         with self.assertRaisesRegex(RuntimeError, '일부 게시글'):
             s.parse_posts(html)
 
+    def test_proxy_fallback_tries_independent_providers_after_direct_timeout(self):
+        success = Mock(status_code=200, content=b'<' + b'h' * 800)
+        success.headers = {'Content-Type': 'text/html; charset=utf-8'}
+        success.raise_for_status.return_value = None
+        with patch.object(
+            s.requests, 'get',
+            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), success],
+        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0):
+            result = s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
+        self.assertIs(result, success)
+        self.assertEqual(get.call_count, 3)
+        self.assertIn('api.allorigins.win/raw', get.call_args.args[0])
+        self.assertEqual(get.call_args.kwargs['timeout'], (8, 18))
+
+    def test_proxy_fallback_reports_each_provider_http_status(self):
+        failed = Mock(status_code=502, headers={'Content-Type': 'text/plain'})
+        failed.raise_for_status.side_effect = requests.HTTPError(response=failed)
+        with patch.object(
+            s.requests, 'get',
+            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), failed, failed, failed],
+        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0):
+            with self.assertRaisesRegex(RuntimeError, 'AllOrigins=HTTP 502.*CorsProxy=HTTP 502.*CodeTabs=HTTP 502'):
+                s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
+        self.assertEqual(get.call_count, 5)
+
+    def test_proxy_fallback_is_not_used_for_missing_post(self):
+        response = Mock(status_code=404)
+        response.raise_for_status.side_effect = requests.HTTPError(response=response)
+        with patch.object(s.requests, 'get', return_value=response) as get:
+            with self.assertRaises(s.PostNotFoundError):
+                s.fetch_with_retry(s.BOARD_URL, retries=3, proxy_fallback=True)
+        get.assert_called_once()
+
 if __name__ == '__main__':
     unittest.main()
 
