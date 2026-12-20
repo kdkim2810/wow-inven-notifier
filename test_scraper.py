@@ -345,7 +345,7 @@ class ScraperTests(unittest.TestCase):
         with patch.object(
             s.requests, 'get',
             side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), failed, failed, failed],
-        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0):
+        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
             with self.assertRaisesRegex(RuntimeError, 'AllOrigins=HTTP 502.*CorsProxy=HTTP 502.*CodeTabs=HTTP 502'):
                 s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
         self.assertEqual(get.call_count, 5)
@@ -370,6 +370,22 @@ class ScraperTests(unittest.TestCase):
             result = s.diagnose_network_path("www.inven.co.kr", timeout=0.1)
         self.assertEqual(result, {'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'})
 
+
+
+    def test_direct_request_retries_once_after_network_path_recovers(self):
+        failed = requests.ConnectTimeout()
+        success = Mock(status_code=200, content=b'html')
+        success.raise_for_status.return_value = None
+        with patch.object(
+            s.requests, 'get',
+            side_effect=[failed, failed, success],
+        ) as get, patch.object(s.time, 'sleep'), patch.object(
+            s, 'diagnose_network_path',
+            return_value={'dns': 'ok', 'tcp': 'ok', 'tls': 'ok'},
+        ):
+            result = s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
+        self.assertIs(result, success)
+        self.assertEqual(get.call_count, 3)
 
 if __name__ == '__main__':
     unittest.main()
