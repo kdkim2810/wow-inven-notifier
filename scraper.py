@@ -87,12 +87,15 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
 
             transient = (
                 isinstance(exc, (requests.Timeout, requests.ConnectionError))
-                or status in (403, 408, 429)
+                or status in (408, 429)
                 or (status is not None and 500 <= status < 600)
             )
             if isinstance(exc, requests.exceptions.SSLError):
                 transient = False
-            fallback_allowed = fallback_allowed or transient
+            fallback_allowed = fallback_allowed or transient or status == 403
+            if status == 403 and proxy_fallback:
+                print('인벤 직접 접속이 HTTP 403으로 거부됨: 재시도 대기 없이 보조 경로로 전환', flush=True)
+                break
             if not transient:
                 raise RuntimeError(f'인벤 직접 요청 중단: {last_reason} (재시도 대상 아님)') from None
 
