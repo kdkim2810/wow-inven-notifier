@@ -51,60 +51,107 @@ class PostNotFoundError(RuntimeError):
     """A single board post disappeared or became unavailable (HTTP 404)."""
 
 
-def fetch_with_retry(url, retries=4, delay=15, proxy_fallback=False):
+def _http_failure_reason(exc):
+    response = getattr(exc, 'response', None)
+    status = getattr(response, 'status_code', None)
+    if status is not None:
+        retry_after = response.headers.get('Retry-After') if response is not None else None
+        suffix = f', Retry-After={retry_after}' if retry_after else ''
+        return f'HTTP {status}{suffix}'
+    return type(exc).__name__
+
+
+def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
+    """Fetch Inven with bounded retries and independently diagnosed read-only fallbacks."""
     if retries < 1:
         raise ValueError('인벤 요청 횟수는 1 이상이어야 합니다')
     last_reason = '원인 미확인'
+    fallback_allowed = False
+
     for attempt in range(1, retries + 1):
-        print(f'인벤 요청 시작 [{attempt}/{retries}]', flush=True)
+        print(f'인벤 직접 요청 시작 [{attempt}/{retries}]', flush=True)
         try:
-            response = requests.get(url, headers=HEADERS, timeout=(15, 30))
+            response = requests.get(url, headers=HEADERS, timeout=(8, 20))
             response.raise_for_status()
-            print(f'인벤 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
+            if not response.content:
+                raise RuntimeError('인벤 직접 응답 본문이 비어 있습니다')
+            print(f'인벤 직접 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
             return response
         except requests.RequestException as exc:
-            # URL/응답 본문을 노출하지 않고 오류 종류와 상태 코드만 기록한다.
-            status = exc.response.status_code if exc.response is not None else None
-            last_reason = f'HTTP {status}' if status is not None else type(exc).__name__
-            print(f'인벤 요청 실패 [{attempt}/{retries}]: {last_reason}', flush=True)
-            transient = isinstance(exc, (requests.Timeout, requests.ConnectionError))
-            if isinstance(exc, requests.exceptions.SSLError):
-                transient = False
+            last_reason = _http_failure_reason(exc)
+            response = getattr(exc, 'response', None)
+            status = getattr(response, 'status_code', None)
+            print(f'인벤 직접 요청 실패 [{attempt}/{retries}]: {last_reason}', flush=True)
             if status == 404:
                 raise PostNotFoundError('게시글 상세 페이지 없음: HTTP 404') from None
-            if status is not None:
-                transient = status in (408, 429) or 500 <= status < 600
+
+            transient = (
+                isinstance(exc, (requests.Timeout, requests.ConnectionError))
+                or status in (403, 408, 429)
+                or (status is not None and 500 <= status < 600)
+            )
+            if isinstance(exc, requests.exceptions.SSLError):
+                transient = False
+            fallback_allowed = fallback_allowed or transient
             if not transient:
-                raise RuntimeError(f'인벤 요청 중단: {last_reason} (재시도 대상 아님)') from None
+                raise RuntimeError(f'인벤 직접 요청 중단: {last_reason} (재시도 대상 아님)') from None
+
             if attempt < retries:
-                wait = min(delay * 2 ** (attempt - 1), 60) + random.uniform(0, 3)
+                wait = min(delay * (2 ** (attempt - 1)), 20) + random.uniform(0, 1.5)
                 if status == 429:
                     try:
-                        retry_after = float(exc.response.headers.get('Retry-After', wait))
+                        retry_after = float(response.headers.get('Retry-After', wait))
                     except (ValueError, TypeError):
                         retry_after = wait
                     if math.isfinite(retry_after):
-                        if retry_after > 60:
-                            raise RuntimeError('인벤 요청 제한: 다음 정기 실행에서 재시도') from None
+                        if retry_after > 45:
+                            raise RuntimeError(f'인벤 요청 제한({last_reason}): 다음 정기 실행에서 재시도') from None
                         wait = max(wait, retry_after)
-                print(f'{wait:.1f}초 후 인벤 재접속', flush=True)
+                print(f'{wait:.1f}초 후 인벤 직접 재접속', flush=True)
                 time.sleep(wait)
-    if proxy_fallback and last_reason in ('ConnectTimeout', 'ConnectionError'):
-        # GitHub-hosted runner에서 Inven 원본 호스트로 가는 연결이 막히거나
-        # 간헐적으로 타임아웃될 때, 공개 게시판 URL만 읽기 전용 중계 경로로 재시도한다.
-        proxy_url = 'https://api.allorigins.win/raw?url=' + quote(url, safe='')
-        print('인벤 원본 직접 접속 실패: 대체 읽기 경로로 재시도', flush=True)
-        try:
-            response = requests.get(proxy_url, headers=HEADERS, timeout=(15, 30))
-            response.raise_for_status()
-            print(f'인벤 대체 경로 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
-            return response
-        except requests.RequestException as exc:
-            raise RuntimeError(
-                f'인벤 직접 접속 {retries}회 실패({last_reason}), 대체 경로 실패({type(exc).__name__})'
-            ) from None
-    raise RuntimeError(f'인벤 접속 실패: {retries}회 재시도 소진, 최종 원인 {last_reason}')
 
+    fallback_errors = []
+    if proxy_fallback and fallback_allowed:
+        # Public read-only mirrors are independent providers. Never send credentials or cookies.
+        encoded = quote(url, safe='')
+        providers = (
+            ('AllOrigins', 'https://api.allorigins.win/raw?url=' + encoded),
+            ('CorsProxy', 'https://corsproxy.io/?url=' + encoded),
+            ('CodeTabs', 'https://api.codetabs.com/v1/proxy?quest=' + encoded),
+        )
+        print(f'인벤 직접 접속 실패({last_reason}): 보조 경로 {len(providers)}곳 순차 확인', flush=True)
+        for provider, proxy_url in providers:
+            try:
+                response = requests.get(
+                    proxy_url,
+                    headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'text/html,*/*'},
+                    timeout=(8, 18),
+                )
+                response.raise_for_status()
+                if not response.content or len(response.content) < 500:
+                    raise RuntimeError(f'빈 응답 또는 비정상적으로 짧은 본문({len(response.content)} bytes)')
+                content_type = response.headers.get('Content-Type', '미제공').split(';', 1)[0]
+                print(
+                    f'인벤 보조 경로 성공: {provider}, HTTP {response.status_code}, '
+                    f'{len(response.content)} bytes, {content_type}',
+                    flush=True,
+                )
+                response.url = url
+                return response
+            except requests.RequestException as exc:
+                reason = _http_failure_reason(exc)
+                fallback_errors.append(f'{provider}={reason}')
+                print(f'인벤 보조 경로 실패: {provider}, {reason}', flush=True)
+            except RuntimeError as exc:
+                fallback_errors.append(f'{provider}={str(exc)}')
+                print(f'인벤 보조 경로 실패: {provider}, {exc}', flush=True)
+
+    if fallback_errors:
+        details = '; '.join(fallback_errors)
+        raise RuntimeError(
+            f'인벤 직접 접속 {retries}회 실패({last_reason}); 보조 경로 전체 실패: {details}'
+        )
+    raise RuntimeError(f'인벤 접속 실패: {retries}회 재시도 소진, 최종 원인 {last_reason}')
 
 def parse_posts(html):
     soup = BeautifulSoup(html, 'html.parser')
@@ -153,7 +200,7 @@ def collect_new_posts(last_id):
     previous_min = None
     for page in range(1, MAX_PAGES + 1):
         url = BOARD_URL if page == 1 else f'{BOARD_URL}?page={page}'
-        batch = parse_posts(fetch_with_retry(url, retries=5, proxy_fallback=True).text)
+        batch = parse_posts(fetch_with_retry(url, retries=3, delay=4, proxy_fallback=True).text)
         print(f'목록 {page}쪽: {len(batch)}개, ID {batch[0]["id"]}~{batch[-1]["id"]}')
         posts.update((post['id'], post) for post in batch if post['id'] > last_id)
         if last_id == 0 or batch[0]['id'] <= last_id:
@@ -167,7 +214,7 @@ def collect_new_posts(last_id):
 
 
 def fetch_post_body(post):
-    response = fetch_with_retry(post['link'], retries=5, proxy_fallback=True)
+    response = fetch_with_retry(post['link'], retries=3, delay=4, proxy_fallback=True)
     soup = BeautifulSoup(response.text, 'html.parser')
     selectors = ('#powerbbsContent', '#articleContent', '.articleMain',
                  '.article-content', '.articleContent', '.board-content',
