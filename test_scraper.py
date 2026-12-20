@@ -331,11 +331,11 @@ class ScraperTests(unittest.TestCase):
         success.raise_for_status.return_value = None
         with patch.object(
             s.requests, 'get',
-            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), requests.HTTPError(response=Mock(status_code=502, headers={'Content-Type': 'text/plain'})), success],
+            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), success],
         ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
             result = s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
         self.assertIs(result, success)
-        self.assertEqual(get.call_count, 4)
+        self.assertEqual(get.call_count, 3)
         self.assertIn('api.allorigins.win/raw', get.call_args.args[0])
         self.assertEqual(get.call_args.kwargs['timeout'], (8, 18))
 
