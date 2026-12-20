@@ -68,6 +68,9 @@ jobs:
           DISCORD_PARTY_WEBHOOK: ${{ secrets.DISCORD_PARTY_WEBHOOK }}
           GMAIL_USER: ${{ secrets.GMAIL_USER }}
           GMAIL_APP_PASSWORD: ${{ secrets.GMAIL_APP_PASSWORD }}
+        # Scraper failures are handled by the dedicated Gmail alert/state logic below.
+        # Keep the Actions job green to prevent one GitHub failure email per scheduled retry.
+        continue-on-error: true
         run: python -u scraper.py
 
       - name: 테스트 메일 발송
