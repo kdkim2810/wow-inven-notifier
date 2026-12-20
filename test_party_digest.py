@@ -47,8 +47,13 @@ class PartyDigestTests(unittest.TestCase):
 
     def test_mage_eligibility_accepts_generic_roles_and_mage(self):
         self.assertEqual(p.mage_eligibility("울라텍 법1 모십니다", ""), "include")
-        for title in ("키식스 딜러 구인", "울라텍 원딜1 모집", "키식스 전클 구함", "울라텍 법사 구인"):
+        for title in ("키식스 딜러 구인", "울라텍 원딜1 모집", "키식스 전클 구함", "울라텍 법사 구인", "키식스 특임 구인", "키식스 알특임 모집"):
             self.assertEqual(p.mage_eligibility(title, ""), "include")
+
+    def test_special_assignment_roles_are_mage_eligible(self):
+        for role in ("특임", "알특임", "알 특임", "특임딜", "특임 딜러"):
+            self.assertEqual(p.mage_eligibility(f"키식스 {role} 구인", ""), "include")
+            self.assertEqual(p.classify(f"키식스 {role} 구인", "")["kind"], "키식스")
 
     def test_mage_eligibility_excludes_explicit_non_mage_class_roster(self):
         self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "딜러: 냥꾼1, 조드1"), "exclude")
@@ -88,7 +93,7 @@ class PartyDigestTests(unittest.TestCase):
         self.assertEqual(result["status"], "completed")
 
     def test_role_vocabulary(self):
-        for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "딜", "특임딜", "탱커", "탱1", "죽탱", "냥꾼", "전클", "힐사제", "조드", "악딜"):
+        for role in ("법사", "마법사", "비법", "비전법사", "원딜", "근딜", "딜러", "딜", "특임", "특임딜", "알특임", "알 특임", "탱커", "탱1", "죽탱", "냥꾼", "전클", "힐사제", "조드", "악딜"):
             self.assertIsNotNone(p.ROLE.search(role))
 
     def test_real_inven_post_523494_is_collected(self):
