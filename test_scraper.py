@@ -358,6 +358,19 @@ class ScraperTests(unittest.TestCase):
                 s.fetch_with_retry(s.BOARD_URL, retries=3, proxy_fallback=True)
         get.assert_called_once()
 
+
+    def test_exception_reason_keeps_nested_transport_detail_without_url_secrets(self):
+        exc = requests.ConnectionError("Failed to establish a new connection: [Errno 101] Network is unreachable")
+        reason = s._http_failure_reason(exc)
+        self.assertIn("Network is unreachable", reason)
+        self.assertIn("ConnectionError", reason)
+
+    def test_network_diagnostic_reports_dns_failure(self):
+        with patch.object(s.socket, 'getaddrinfo', side_effect=OSError("Temporary failure in name resolution")):
+            result = s.diagnose_network_path("www.inven.co.kr", timeout=0.1)
+        self.assertEqual(result, {'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'})
+
+
 if __name__ == '__main__':
     unittest.main()
 
