@@ -184,7 +184,21 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
 
     if fallback_allowed:
         print('직접 접속 재시도 소진: 동일 실행 환경에서 DNS/TCP/TLS 진단 시작', flush=True)
-        diagnose_network_path(urlparse(url).hostname or 'www.inven.co.kr')
+        network_state = diagnose_network_path(urlparse(url).hostname or 'www.inven.co.kr')
+        # If the transport path has recovered, retry the origin once before
+        # depending on third-party proxy services.
+        if all(network_state.get(stage) == 'ok' for stage in ('dns', 'tcp', 'tls')):
+            print('DNS/TCP/TLS 경로 복구 확인: 인벤 직접 요청 1회 추가 시도', flush=True)
+            try:
+                response = requests.get(url, headers=HEADERS, timeout=(8, 20))
+                response.raise_for_status()
+                if not response.content:
+                    raise RuntimeError('인벤 직접 재응답 본문이 비어 있습니다')
+                print(f'인벤 직접 복구 성공: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
+                return response
+            except requests.RequestException as exc:
+                last_reason = _http_failure_reason(exc)
+                print(f'인벤 직접 복구 재시도 실패: {last_reason}', flush=True)
 
     fallback_errors = []
     if proxy_fallback and fallback_allowed:
