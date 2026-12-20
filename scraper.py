@@ -440,15 +440,6 @@ def send_fail_email(fail_count, reason):
     return sent
 
 
-def send_recovery_email(fail_count, new_count):
-    repo = os.environ.get('GITHUB_REPOSITORY', 'kdkim2810/wow-inven-notifier')
-    run_id = os.environ.get('GITHUB_RUN_ID')
-    url = f'https://github.com/{repo}/actions/runs/{run_id}' if run_id else f'https://github.com/{repo}/actions'
-    body = (f'상태: 정상 복구\n이전 장애: 연속 {fail_count}회 실패\n'
-            f'이번 실행: 게시판 확인 및 알림 처리 완료\n새 게시글: {new_count}개\n실행 상세: {url}')
-    return send_email('[복구] 인벤 스크래퍼 정상 작동', body)
-
-
 def main(dry_run=False):
     try:
         if not dry_run:
@@ -481,11 +472,7 @@ def main(dry_run=False):
             # 알림 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
-        previous_failures = read_counter(FAIL_COUNT_FILE)
-        alert_was_sent = read_counter(FAIL_ALERT_SENT_FILE) == 1
-        if previous_failures >= 1 and alert_was_sent and not send_recovery_email(previous_failures, len(new_posts)):
-            print('복구 메일 발송 실패: 다음 실행에서 다시 시도합니다')
-            return 0
+        # 정상 복구 시에는 별도 메일을 보내지 않고 실패 상태만 초기화한다.
         write_counter(FAIL_COUNT_FILE, 0)
         write_counter(FAIL_ALERT_SENT_FILE, 0)
         return 0
