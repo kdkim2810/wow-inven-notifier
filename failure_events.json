@@ -1,7 +1,15 @@
 {
   "version": 1,
-  "events": [],
-  "outage_started_at": null,
+  "events": [
+    {
+      "at": "2026-12-21T07:47:00.819467+09:00",
+      "kind": "failure",
+      "category": "network_timeout",
+      "fail_count": 1,
+      "reason": "인벤 직접 접속 3회 실패(ReadTimeout: ReadTimeout: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Read timed out. (read timeout=20) <- ReadTimeoutError: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Read timed out. (read timeout=20) <- TimeoutError: The read operation timed out); 보조 경로 전체 실패: AllOrigins=ReadTimeout: ReadTimeout: HTTPSConnectionPool(host='api.allorigins.win', port=443): Read timed out. (read timeout=18) <- ReadTimeoutError: HTTPSConnectionPool(host='api.allorigins.win', po"
+    }
+  ],
+  "outage_started_at": "2026-12-21T07:47:00.819467+09:00",
   "alert_sent_at": null,
   "last_surge_alert_at": null
 }
