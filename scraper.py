@@ -5,6 +5,8 @@ import os
 import random
 import re
 import smtplib
+import socket
+import ssl
 import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
@@ -51,14 +53,72 @@ class PostNotFoundError(RuntimeError):
     """A single board post disappeared or became unavailable (HTTP 404)."""
 
 
+def _exception_detail(exc):
+    """Return useful, credential-free transport details from requests/urllib3 errors."""
+    parts = []
+    seen = set()
+    current = exc
+    for _ in range(5):
+        if current is None or id(current) in seen:
+            break
+        seen.add(id(current))
+        name = type(current).__name__
+        message = str(current).strip()
+        # Never include URL query strings, credentials, or long arbitrary payloads.
+        message = re.sub(r'https?://[^\s)]+', lambda m: urlparse(m.group(0)).scheme + '://' + (urlparse(m.group(0)).hostname or 'host'), message)
+        message = re.sub(r'(?i)(authorization|cookie|token|password)=?[^ ,;)]*', r'\1=[redacted]', message)
+        message = message[:240]
+        if message and message != name and message not in parts:
+            parts.append(f'{name}: {message}')
+        reason = getattr(current, 'reason', None)
+        current = reason if isinstance(reason, BaseException) else current.__cause__ or current.__context__
+    return ' <- '.join(parts)
+
+
 def _http_failure_reason(exc):
     response = getattr(exc, 'response', None)
     status = getattr(response, 'status_code', None)
     if status is not None:
-        retry_after = response.headers.get('Retry-After') if response is not None else None
+        headers = getattr(response, 'headers', {}) or {}
+        retry_after = headers.get('Retry-After')
         suffix = f', Retry-After={retry_after}' if retry_after else ''
         return f'HTTP {status}{suffix}'
-    return type(exc).__name__
+    detail = _exception_detail(exc)
+    return f'{type(exc).__name__}: {detail}' if detail else type(exc).__name__
+
+
+def diagnose_network_path(host='www.inven.co.kr', timeout=5):
+    """Probe DNS, TCP/443 and TLS/SNI from the same Actions runner after a failure."""
+    started = time.monotonic()
+    try:
+        addresses = socket.getaddrinfo(host, 443, type=socket.SOCK_STREAM)
+        ips = list(dict.fromkeys(item[4][0] for item in addresses))
+        dns_ms = (time.monotonic() - started) * 1000
+        print(f'네트워크 진단 DNS 성공: {host} -> {", ".join(ips[:4])}, {dns_ms:.0f}ms', flush=True)
+    except OSError as exc:
+        print(f'네트워크 진단 DNS 실패: {host}, {type(exc).__name__}: {str(exc)[:180]}', flush=True)
+        return {'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}
+
+    tcp_started = time.monotonic()
+    try:
+        raw_socket = socket.create_connection((host, 443), timeout=timeout)
+        tcp_ms = (time.monotonic() - tcp_started) * 1000
+        print(f'네트워크 진단 TCP 성공: {host}:443, {tcp_ms:.0f}ms', flush=True)
+    except OSError as exc:
+        print(f'네트워크 진단 TCP 실패: {host}:443, {type(exc).__name__}: {str(exc)[:180]}', flush=True)
+        return {'dns': 'ok', 'tcp': 'failed', 'tls': 'not_run'}
+
+    tls_started = time.monotonic()
+    try:
+        with raw_socket:
+            context = ssl.create_default_context()
+            with context.wrap_socket(raw_socket, server_hostname=host) as secured:
+                tls_ms = (time.monotonic() - tls_started) * 1000
+                print(f'네트워크 진단 TLS 성공: {host}, {secured.version()}, {tls_ms:.0f}ms', flush=True)
+    except (OSError, ssl.SSLError) as exc:
+        print(f'네트워크 진단 TLS 실패: {host}, {type(exc).__name__}: {str(exc)[:180]}', flush=True)
+        return {'dns': 'ok', 'tcp': 'ok', 'tls': 'failed'}
+    return {'dns': 'ok', 'tcp': 'ok', 'tls': 'ok'}
 
 
 def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
@@ -113,6 +173,10 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
                 print(f'{wait:.1f}초 후 인벤 직접 재접속', flush=True)
                 time.sleep(wait)
 
+    if fallback_allowed:
+        print('직접 접속 재시도 소진: 동일 실행 환경에서 DNS/TCP/TLS 진단 시작', flush=True)
+        diagnose_network_path(urlparse(url).hostname or 'www.inven.co.kr')
+
     fallback_errors = []
     if proxy_fallback and fallback_allowed:
         # Public read-only mirrors are independent providers. Never send credentials or cookies.
@@ -143,6 +207,10 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
                 return response
             except requests.RequestException as exc:
                 reason = _http_failure_reason(exc)
+                headers = getattr(getattr(exc, 'response', None), 'headers', {}) or {}
+                content_type = headers.get('Content-Type', 'unknown')
+                server = headers.get('Server', 'unknown')
+                reason = f'{reason}, Content-Type={content_type}, Server={server}'
                 fallback_errors.append(f'{provider}={reason}')
                 print(f'인벤 보조 경로 실패: {provider}, {reason}', flush=True)
             except RuntimeError as exc:
