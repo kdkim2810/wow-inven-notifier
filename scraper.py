@@ -29,6 +29,12 @@ FAIL_ALERT_SENT_FILE = 'fail_alert_sent.txt'
 FAILURE_EVENTS_FILE = 'failure_events.json'
 ADAPTIVE_STATE_FILE = 'adaptive_state.json'
 ADAPTIVE_RECENT_CYCLES_MAX = 50
+# 평소 시도는 짧게 끊고 재시도하되, 마지막 시도만 읽기 timeout을 늘려
+# 느리지만 결국 응답하는 경우를 살리는지 계측으로 검증한다.
+DIRECT_TIMEOUT = (8, 20)
+DIRECT_FINAL_TIMEOUT = (8, 40)
+PROXY_TIMEOUT = (8, 18)
+PROXY_FINAL_TIMEOUT = (8, 36)
 # 메일은 예외 상황 전용이다. 고립된 일시 실패는 장부에만 기록하고,
 # 1시간(연속 4사이클) 이상 성공이 없거나, 스스로 낫지 않는 유형이거나,
 # 24시간 실패가 급증했을 때만 보낸다.
@@ -197,7 +203,7 @@ def flush_adaptive_state(cycle_outcome, cycle_started=None, now=None):
                 'outcomes': {}, 'last_success_at': None,
                 'last_failure_at': None, 'last_outcome': None,
             })
-            success = attempt['outcome'] == 'success'
+            success = attempt['outcome'] in ('success', 'success_slow')
             route['attempts'] += 1
             route['successes' if success else 'failures'] += 1
             value = 1.0 if success else 0.0
@@ -228,6 +234,12 @@ def flush_adaptive_state(cycle_outcome, cycle_started=None, now=None):
         return None
 
 
+def _success_outcome(started, normal_read_seconds):
+    # 늘린 timeout 덕분에 살았는지 구분할 수 있게 느린 성공을 따로 기록한다.
+    elapsed = time.monotonic() - started
+    return 'success_slow' if elapsed > normal_read_seconds else 'success'
+
+
 def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
     """Fetch Inven with bounded retries and independently diagnosed read-only fallbacks."""
     if retries < 1:
@@ -238,13 +250,14 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
     for attempt in range(1, retries + 1):
         print(f'인벤 직접 요청 시작 [{attempt}/{retries}]', flush=True)
         started = time.monotonic()
+        timeout = DIRECT_FINAL_TIMEOUT if attempt == retries else DIRECT_TIMEOUT
         try:
-            response = requests.get(url, headers=HEADERS, timeout=(8, 20))
+            response = requests.get(url, headers=HEADERS, timeout=timeout)
             response.raise_for_status()
             if not response.content:
                 _record_attempt('direct', 'empty_body', started, url)
                 raise RuntimeError('인벤 직접 응답 본문이 비어 있습니다')
-            _record_attempt('direct', 'success', started, url)
+            _record_attempt('direct', _success_outcome(started, DIRECT_TIMEOUT[1]), started, url)
             print(f'인벤 직접 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
             return response
         except requests.RequestException as exc:
@@ -293,12 +306,12 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
             print('DNS/TCP/TLS 경로 복구 확인: 인벤 직접 요청 1회 추가 시도', flush=True)
             started = time.monotonic()
             try:
-                response = requests.get(url, headers=HEADERS, timeout=(8, 20))
+                response = requests.get(url, headers=HEADERS, timeout=DIRECT_FINAL_TIMEOUT)
                 response.raise_for_status()
                 if not response.content:
                     _record_attempt('direct', 'empty_body', started, url)
                     raise RuntimeError('인벤 직접 재응답 본문이 비어 있습니다')
-                _record_attempt('direct', 'success', started, url)
+                _record_attempt('direct', _success_outcome(started, DIRECT_TIMEOUT[1]), started, url)
                 print(f'인벤 직접 복구 성공: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
                 return response
             except requests.RequestException as exc:
@@ -316,13 +329,13 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
             ('CodeTabs', 'https://api.codetabs.com/v1/proxy?quest=' + encoded),
         )
         print(f'인벤 직접 접속 실패({last_reason}): 보조 경로 {len(providers)}곳 순차 확인', flush=True)
-        for provider, proxy_url in providers:
+        for index, (provider, proxy_url) in enumerate(providers):
             started = time.monotonic()
             try:
                 response = requests.get(
                     proxy_url,
                     headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'text/html,*/*'},
-                    timeout=(8, 18),
+                    timeout=PROXY_FINAL_TIMEOUT if index == len(providers) - 1 else PROXY_TIMEOUT,
                 )
                 response.raise_for_status()
                 if not response.content or len(response.content) < 500:
@@ -333,7 +346,7 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
                     f'{len(response.content)} bytes, {content_type}',
                     flush=True,
                 )
-                _record_attempt(provider, 'success', started, url)
+                _record_attempt(provider, _success_outcome(started, PROXY_TIMEOUT[1]), started, url)
                 response.url = url
                 return response
             except requests.RequestException as exc:

@@ -331,7 +331,7 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s.requests, 'get', side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), requests.ConnectTimeout(), response]) as get, patch.object(s.time, 'sleep') as sleep, patch.object(s.random, 'uniform', return_value=0):
             self.assertIs(s.fetch_with_retry(s.BOARD_URL), response)
             self.assertEqual([call.args[0] for call in sleep.call_args_list], [4, 8, 16])
-            self.assertEqual(get.call_args.kwargs['timeout'], (8, 20))
+            self.assertEqual(get.call_args.kwargs['timeout'], (8, 40))  # 마지막 시도만 읽기 timeout 연장
 
     def test_permanent_http_failure_is_not_retried(self):
         response = Mock(status_code=403)
@@ -512,3 +512,26 @@ class AdaptiveInstrumentationTests(unittest.TestCase):
         Path(s.ADAPTIVE_STATE_FILE).write_text('{broken', encoding='utf-8')
         state = s.flush_adaptive_state('success')
         self.assertEqual(state['cycles']['total'], 1)
+
+
+class FinalAttemptTimeoutTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path(s.LAST_ID_FILE).write_text('100')
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def test_only_final_attempts_get_longer_read_timeout(self):
+        with patch.object(s.requests, 'get', side_effect=requests.ReadTimeout()) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
+            with self.assertRaises(RuntimeError):
+                s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
+        timeouts = [call.kwargs['timeout'] for call in get.call_args_list]
+        self.assertEqual(timeouts, [(8, 20), (8, 40), (8, 18), (8, 18), (8, 36)])
+
+    def test_slow_success_is_recorded_separately(self):
+        self.assertEqual(s._success_outcome(s.time.monotonic() - 25, 20), 'success_slow')
+        self.assertEqual(s._success_outcome(s.time.monotonic(), 20), 'success')
