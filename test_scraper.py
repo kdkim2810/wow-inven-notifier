@@ -274,7 +274,7 @@ class ScraperTests(unittest.TestCase):
         with patch.object(s.requests, 'get', side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), requests.ConnectTimeout(), response]) as get, patch.object(s.time, 'sleep') as sleep, patch.object(s.random, 'uniform', return_value=0):
             self.assertIs(s.fetch_with_retry(s.BOARD_URL), response)
             self.assertEqual([call.args[0] for call in sleep.call_args_list], [4, 8, 16])
-            self.assertEqual(get.call_args.kwargs['timeout'], (15, 30))
+            self.assertEqual(get.call_args.kwargs['timeout'], (8, 20))
 
     def test_permanent_http_failure_is_not_retried(self):
         response = Mock(status_code=403)
