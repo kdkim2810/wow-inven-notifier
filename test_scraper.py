@@ -227,7 +227,7 @@ class ScraperTests(unittest.TestCase):
         self.assertNotIn('secret-url', str(result.exception))
 
     def test_fetch_retries_and_signals_exhaustion(self):
-        with patch.object(s.requests, 'get', side_effect=requests.ConnectionError('reset')) as get, patch.object(s.time, 'sleep'):
+        with patch.object(s.requests, 'get', side_effect=requests.ConnectionError('reset')) as get, patch.object(s.time, 'sleep'), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
             with self.assertRaises(RuntimeError):
                 s.fetch_with_retry(s.BOARD_URL)
             self.assertEqual(get.call_count, 4)
@@ -294,7 +294,7 @@ class ScraperTests(unittest.TestCase):
             self.assertIs(s.fetch_with_retry(s.BOARD_URL), success)
 
     def test_exhausted_timeout_keeps_specific_reason_and_state(self):
-        with patch.object(s.requests, 'get', side_effect=requests.ConnectTimeout('private-url')), patch.object(s.time, 'sleep'):
+        with patch.object(s.requests, 'get', side_effect=requests.ConnectTimeout('private-url')), patch.object(s.time, 'sleep'), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
             with self.assertRaisesRegex(RuntimeError, '4회.*ConnectTimeout') as caught:
                 s.fetch_with_retry(s.BOARD_URL)
             self.assertNotIn('private-url', str(caught.exception))
@@ -331,8 +331,8 @@ class ScraperTests(unittest.TestCase):
         success.raise_for_status.return_value = None
         with patch.object(
             s.requests, 'get',
-            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), success],
-        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0):
+            side_effect=[requests.ConnectTimeout(), requests.ConnectTimeout(), requests.HTTPError(response=Mock(status_code=502, headers={'Content-Type': 'text/plain'})), success],
+        ) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
             result = s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
         self.assertIs(result, success)
         self.assertEqual(get.call_count, 3)
