@@ -11,6 +11,7 @@ import time
 from email.mime.text import MIMEText
 from email.mime.multipart import MIMEMultipart
 from html import escape
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from urllib.parse import parse_qs, quote, urljoin, urlparse
 
@@ -25,6 +26,15 @@ BOARD_URL = 'https://www.inven.co.kr/board/wow/2972'
 LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
 FAIL_ALERT_SENT_FILE = 'fail_alert_sent.txt'
+FAILURE_EVENTS_FILE = 'failure_events.json'
+# 메일은 예외 상황 전용이다. 고립된 일시 실패는 장부에만 기록하고,
+# 1시간(연속 4사이클) 이상 성공이 없거나, 스스로 낫지 않는 유형이거나,
+# 24시간 실패가 급증했을 때만 보낸다.
+FAILURE_ALERT_THRESHOLD = 4
+FAILURE_SURGE_THRESHOLD = 12
+FAILURE_EVENTS_MAX = 200
+ACTIONABLE_CATEGORIES = {'parse', 'state', 'config', 'discord_actionable'}
+KST = timezone(timedelta(hours=9))
 MAX_PAGES = 20
 HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36'}
 
@@ -399,46 +409,195 @@ def send_email(subject, body):
         return False
 
 
-def send_fail_email(fail_count, reason):
+def classify_failure(reason):
+    """실패 원인을 (분류, 단계, 원인 표기, 안내)로 나눈다.
+
+    분류는 메일 정책과 실패 장부의 기준이다. 일시적 네트워크 실패와
+    스스로 낫지 않는 실패(파싱/상태/설정/웹훅 권한)를 구분한다.
+    """
+    status_match = re.search(r'HTTP ([0-9]{3})', reason)
+    status = int(status_match.group(1)) if status_match else None
     if '디스코드' in reason or 'DISCORD' in reason:
         stage, guidance = '디스코드 알림 전송', '웹훅 설정과 디스코드 서비스 상태를 확인하세요.'
-    elif '파싱' in reason or '게시글' in reason or '목록' in reason:
-        stage, guidance = '게시판 목록 확인', '인벤 게시판의 점검 여부와 화면 변경을 확인하세요.'
-    elif '상태' in reason or 'ID' in reason or '파일' in reason:
-        stage, guidance = '처리 상태 확인', '실행 상세에서 상태 파일과 저장 실패 여부를 확인하세요.'
+        cause = '디스코드 알림 전송 실패'
+        if status in (400, 401, 403, 404):
+            return 'discord_actionable', stage, cause, guidance
+        return 'discord_transient', stage, cause, guidance
+    if '설정 누락' in reason or 'DISCORD_WEBHOOK' in reason or 'GMAIL' in reason:
+        return ('config', '설정 확인', '설정 누락',
+                'GitHub Secrets 설정을 확인하세요.')
+    if '파싱' in reason or '게시글' in reason or '목록' in reason:
+        return ('parse', '게시판 목록 확인', '게시판 파싱 오류',
+                '인벤 게시판의 점검 여부와 화면 변경을 확인하세요.')
+    if '상태' in reason or 'ID' in reason or '파일' in reason:
+        return ('state', '처리 상태 확인', '상태 파일 오류',
+                '실행 상세에서 상태 파일과 저장 실패 여부를 확인하세요.')
+    stage, guidance = '인벤 접속 또는 실행', '인벤 접속 상태와 실행 상세의 오류를 확인하세요.'
+    if 'ConnectTimeout' in reason or 'ReadTimeout' in reason or 'Timeout' in reason:
+        return 'network_timeout', stage, '인벤 접속 시간 초과', guidance
+    if 'ConnectionError' in reason or '접속 실패' in reason or '연결 실패' in reason:
+        return 'network_connection', stage, '인벤 연결 실패', guidance
+    if status == 429:
+        return 'rate_limit', stage, '인벤 요청 제한(HTTP 429)', guidance
+    if status == 403:
+        return 'http_client', stage, '인벤 접속 차단(HTTP 403)', guidance
+    if status is not None and status >= 500:
+        return 'http_server', stage, f'인벤 서버 오류(HTTP {status})', guidance
+    if status is not None:
+        return 'http_client', stage, f'HTTP 요청 오류({status})', guidance
+    return 'unknown', stage, stage + ' 오류', guidance
+
+
+def _now_kst():
+    return datetime.now(KST)
+
+
+def _sanitize_reason(reason):
+    text = re.sub(r'https?://[^\s)]+', '[url]', str(reason))
+    text = re.sub(r'(?i)(authorization|cookie|token|password)=?[^ ,;)]*', r'\1=[redacted]', text)
+    return text[:500]
+
+
+def load_failure_ledger():
+    """실패 장부를 읽는다. 없거나 손상됐으면 빈 장부로 시작한다.
+
+    장부는 진단용이므로 손상이 알림 본체를 막아서는 안 된다.
+    """
+    try:
+        data = json.loads(Path(FAILURE_EVENTS_FILE).read_text(encoding='utf-8'))
+        if not isinstance(data, dict) or not isinstance(data.get('events'), list):
+            raise ValueError('장부 형식 오류')
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        print('실패 장부 손상: 새 장부로 시작합니다')
+        data = {}
+    data.setdefault('version', 1)
+    data.setdefault('events', [])
+    data.setdefault('outage_started_at', None)
+    data.setdefault('alert_sent_at', None)
+    data.setdefault('last_surge_alert_at', None)
+    return data
+
+
+def save_failure_ledger(ledger):
+    ledger['events'] = ledger.get('events', [])[-FAILURE_EVENTS_MAX:]
+    temporary = Path(FAILURE_EVENTS_FILE + '.tmp')
+    temporary.write_text(
+        json.dumps(ledger, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+    temporary.replace(FAILURE_EVENTS_FILE)
+
+
+def _parse_time(value):
+    try:
+        return datetime.fromisoformat(value)
+    except (TypeError, ValueError):
+        return None
+
+
+def record_failure(reason, fail_count, now=None):
+    """실패를 장부에 기록하고 메일 발송 여부와 사유를 돌려준다.
+
+    반환값: (ledger, alert_kind 또는 None)
+    alert_kind는 'actionable' | 'prolonged' | 'surge' 중 하나다.
+    같은 장애 구간에서는 메일을 한 번만 보낸다.
+    """
+    now = now or _now_kst()
+    category, _stage, _cause, _guidance = classify_failure(reason)
+    ledger = load_failure_ledger()
+    if fail_count == 1 or not ledger.get('outage_started_at'):
+        ledger['outage_started_at'] = now.isoformat()
+    ledger['events'].append({
+        'at': now.isoformat(),
+        'kind': 'failure',
+        'category': category,
+        'fail_count': fail_count,
+        'reason': _sanitize_reason(reason),
+    })
+    alert_kind = None
+    if not ledger.get('alert_sent_at'):
+        if category in ACTIONABLE_CATEGORIES:
+            alert_kind = 'actionable'
+        elif fail_count >= FAILURE_ALERT_THRESHOLD:
+            alert_kind = 'prolonged'
+        else:
+            day_ago = now - timedelta(hours=24)
+            recent = sum(
+                1 for event in ledger['events']
+                if event.get('kind') == 'failure'
+                and (_parse_time(event.get('at')) or day_ago) > day_ago)
+            last_surge = _parse_time(ledger.get('last_surge_alert_at'))
+            if recent >= FAILURE_SURGE_THRESHOLD and (
+                    last_surge is None or last_surge <= day_ago):
+                alert_kind = 'surge'
+    save_failure_ledger(ledger)
+    return ledger, alert_kind
+
+
+def mark_alert_sent(ledger, alert_kind, now=None):
+    now = now or _now_kst()
+    if alert_kind == 'surge':
+        ledger['last_surge_alert_at'] = now.isoformat()
     else:
-        stage, guidance = '인벤 접속 또는 실행', '인벤 접속 상태와 실행 상세의 오류를 확인하세요.'
+        ledger['alert_sent_at'] = now.isoformat()
+    ledger['events'].append({
+        'at': now.isoformat(), 'kind': 'alert', 'alert_kind': alert_kind})
+    save_failure_ledger(ledger)
+
+
+def record_recovery(now=None):
+    """복구를 장부에 기록하고 (ledger, 장애 지속 초 또는 None)을 돌려준다."""
+    now = now or _now_kst()
+    ledger = load_failure_ledger()
+    started = _parse_time(ledger.get('outage_started_at'))
+    duration = int((now - started).total_seconds()) if started else None
+    if started or ledger.get('alert_sent_at'):
+        ledger['events'].append({
+            'at': now.isoformat(),
+            'kind': 'recovery',
+            'outage_seconds': duration,
+            'alert_was_sent': bool(ledger.get('alert_sent_at')),
+        })
+    ledger['outage_started_at'] = None
+    ledger['alert_sent_at'] = None
+    save_failure_ledger(ledger)
+    return ledger, duration
+
+
+def send_fail_email(fail_count, reason, alert_kind=None):
+    _category, stage, cause, guidance = classify_failure(reason)
     repo = os.environ.get('GITHUB_REPOSITORY', 'kdkim2810/wow-inven-notifier')
     run_id = os.environ.get('GITHUB_RUN_ID')
     url = f'https://github.com/{repo}/actions/runs/{run_id}' if run_id else f'https://github.com/{repo}/actions'
-    if '디스코드' in reason or 'DISCORD' in reason:
-        cause = '디스코드 알림 전송 실패'
-    elif '파싱' in reason or '게시글' in reason or '목록' in reason:
-        cause = '게시판 파싱 오류'
-    elif '상태' in reason or 'ID' in reason or '파일' in reason:
-        cause = '상태 파일 오류'
-    elif 'ConnectTimeout' in reason or 'ReadTimeout' in reason or 'Timeout' in reason:
-        cause = '인벤 접속 시간 초과'
-    elif 'ConnectionError' in reason or '접속 실패' in reason:
-        cause = '인벤 연결 실패'
-    elif 'HTTP 403' in reason:
-        cause = '인벤 접속 차단(HTTP 403)'
-    elif 'HTTP 429' in reason:
-        cause = '인벤 요청 제한(HTTP 429)'
-    elif (status := re.search('HTTP ([0-9]{3})', reason)):
-        code = int(status.group(1))
-        cause = f'인벤 서버 오류(HTTP {code})' if code >= 500 else f'HTTP 요청 오류({code})'
-    else:
-        cause = stage + ' 오류'
     prefix = '테스트 실패' if reason.startswith('[테스트]') else '실패'
     subject = f'[{prefix}] 인벤 스크래퍼 | {cause} | 연속 {fail_count}회'
-    body = (f'상태: 연속 {fail_count}회 실패\n중단 단계: {stage}\n확인된 오류: {reason}\n'
+    alert_reason = {
+        'actionable': '스스로 복구되지 않는 유형이라 즉시 알립니다.',
+        'prolonged': f'연속 {FAILURE_ALERT_THRESHOLD}사이클 이상 성공이 없어 알립니다.',
+        'surge': '최근 24시간 실패가 급증해 요약해 알립니다.',
+    }.get(alert_kind, '실패가 누적되어 알립니다.')
+    body = (f'상태: 연속 {fail_count}회 실패\n알림 사유: {alert_reason}\n'
+            f'중단 단계: {stage}\n확인된 오류: {reason}\n'
             f'확인할 사항: {guidance}\n다음 실행: 처리 지점을 유지하고 다시 확인합니다.\n실행 상세: {url}')
     sent = send_email(subject, body)
     if sent:
         print('실패 알림 메일 전송 완료')
     return sent
 
+
+def send_recovery_email(fail_count, outage_seconds=None):
+    if outage_seconds is not None:
+        minutes = max(1, round(outage_seconds / 60))
+        duration = f'약 {minutes}분'
+    else:
+        duration = '확인 불가'
+    subject = '[복구] 인벤 스크래퍼 정상 작동'
+    body = (f'상태: 정상 복구\n이전 장애: 연속 {fail_count}회 실패, 지속 {duration}\n'
+            '다음 실행: 평소대로 새 글을 확인합니다.')
+    sent = send_email(subject, body)
+    if sent:
+        print('복구 알림 메일 전송 완료')
+    return sent
 
 def main(dry_run=False):
     try:
@@ -472,7 +631,20 @@ def main(dry_run=False):
             # 알림 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
-        # 정상 복구 시에는 별도 메일을 보내지 않고 실패 상태만 초기화한다.
+        # 복구 메일은 실패 메일이 나간 장애의 짝으로만 보낸다.
+        previous_fail_count = read_counter(FAIL_COUNT_FILE)
+        previous_alert_sent = read_counter(FAIL_ALERT_SENT_FILE)
+        if previous_fail_count > 0 or previous_alert_sent == 1:
+            try:
+                _ledger, outage_seconds = record_recovery()
+            except Exception:
+                outage_seconds = None
+                print('실패 장부 복구 기록 실패: 본 작업은 정상 종료합니다')
+            if previous_alert_sent == 1:
+                try:
+                    send_recovery_email(previous_fail_count, outage_seconds)
+                except Exception:
+                    print('복구 알림 메일 전송 실패: 본 작업은 정상 종료합니다')
         write_counter(FAIL_COUNT_FILE, 0)
         write_counter(FAIL_ALERT_SENT_FILE, 0)
         return 0
@@ -486,9 +658,14 @@ def main(dry_run=False):
             try:
                 fail_count = read_counter(FAIL_COUNT_FILE) + 1
                 write_counter(FAIL_COUNT_FILE, fail_count)
-                if read_counter(FAIL_ALERT_SENT_FILE) != 1:
-                    if send_fail_email(fail_count, reason):
-                        write_counter(FAIL_ALERT_SENT_FILE, 1)
+                ledger, alert_kind = record_failure(reason, fail_count)
+                if alert_kind and read_counter(FAIL_ALERT_SENT_FILE) != 1:
+                    if send_fail_email(fail_count, reason, alert_kind=alert_kind):
+                        mark_alert_sent(ledger, alert_kind)
+                        if alert_kind != 'surge':
+                            write_counter(FAIL_ALERT_SENT_FILE, 1)
+                else:
+                    print(f'실패 장부에 기록만 합니다 (연속 {fail_count}회, 메일 조건 미달)')
             except (OSError, ValueError, RuntimeError):
                 print('실패 횟수 저장 불가: 기존 상태 파일을 보존합니다')
         return 1

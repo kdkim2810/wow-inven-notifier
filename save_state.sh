@@ -6,9 +6,19 @@ if [ "$#" -eq 0 ]; then
   exit 1
 fi
 
+# 실패 장부는 워크플로 인자 목록과 무관하게 항상 함께 저장한다.
+files=("$@")
+if [ -f failure_events.json ]; then
+  already=0
+  for f in "${files[@]}"; do
+    if [ "$f" = "failure_events.json" ]; then already=1; fi
+  done
+  if [ "$already" -eq 0 ]; then files+=("failure_events.json"); fi
+fi
+
 git config user.email "actions@github.com"
 git config user.name "GitHub Actions"
-git add -- "$@"
+git add -- "${files[@]}"
 if git diff --staged --quiet; then
   echo "상태 변경 없음"
   exit 0

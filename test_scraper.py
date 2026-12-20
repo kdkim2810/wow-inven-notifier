@@ -50,15 +50,24 @@ class ScraperTests(unittest.TestCase):
             self.assertEqual(s.main(), 0)
         send.assert_called_once_with(post['title'], post['link'])
 
-    def test_recovery_resets_failure_state_without_sending_email(self):
-        Path(s.FAIL_COUNT_FILE).write_text('3')
+    def test_recovery_sends_one_email_only_when_alert_was_sent(self):
+        Path(s.FAIL_COUNT_FILE).write_text('4')
         Path(s.FAIL_ALERT_SENT_FILE).write_text('1')
-        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_email') as mail:
+        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_email', return_value=True) as mail:
             self.assertEqual(s.main(), 0)
+            self.assertEqual(s.main(), 0)
+            self.assertEqual(mail.call_count, 1)
+            self.assertIn('[복구]', mail.call_args.args[0])
+        self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
+        self.assertEqual(s.read_counter(s.FAIL_ALERT_SENT_FILE), 0)
+
+    def test_recovery_without_alert_sends_no_email(self):
+        Path(s.FAIL_COUNT_FILE).write_text('2')
+        Path(s.FAIL_ALERT_SENT_FILE).write_text('0')
+        with patch.object(s, 'collect_new_posts', return_value=[]), patch.object(s, 'send_email') as mail:
             self.assertEqual(s.main(), 0)
             mail.assert_not_called()
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
-        self.assertEqual(s.read_counter(s.FAIL_ALERT_SENT_FILE), 0)
 
     def test_html_email_escapes_input_and_has_plain_alternative(self):
         with patch.object(s, 'GMAIL_USER', 'test@example.com'), patch.object(s, 'GMAIL_APP_PASSWORD', 'test'), patch.object(s.smtplib, 'SMTP_SSL') as smtp:
@@ -167,13 +176,71 @@ class ScraperTests(unittest.TestCase):
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 103)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
 
-    def test_failure_email_sent_once_at_first_failure(self):
+    def test_transient_failure_emails_only_at_threshold_once(self):
         with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('인벤 접속 실패: 4회 재시도 소진, 최종 원인 ConnectTimeout')), patch.object(s, 'send_email', return_value=True) as email:
-            for _ in range(5):
+            for _ in range(s.FAILURE_ALERT_THRESHOLD - 1):
+                self.assertEqual(s.main(), 1)
+            email.assert_not_called()
+            for _ in range(3):
                 self.assertEqual(s.main(), 1)
             self.assertEqual(email.call_count, 1)
             self.assertIn('인벤 접속 시간 초과', email.call_args.args[0])
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 100)
+        ledger = s.load_failure_ledger()
+        failures = [e for e in ledger['events'] if e['kind'] == 'failure']
+        self.assertEqual(len(failures), s.FAILURE_ALERT_THRESHOLD + 2)
+        self.assertTrue(all(e['category'] == 'network_timeout' for e in failures))
+
+    def test_actionable_failure_emails_immediately(self):
+        with patch.object(s, 'collect_new_posts', side_effect=RuntimeError('게시글 파싱 실패: 빈 목록')), patch.object(s, 'send_email', return_value=True) as email:
+            self.assertEqual(s.main(), 1)
+            self.assertEqual(email.call_count, 1)
+            self.assertEqual(s.main(), 1)
+            self.assertEqual(email.call_count, 1)
+
+    def test_isolated_failures_are_recorded_without_email(self):
+        outcomes = [RuntimeError('인벤 연결 실패'), [], RuntimeError('인벤 연결 실패'), []]
+        def collect(_last_id):
+            outcome = outcomes.pop(0)
+            if isinstance(outcome, Exception):
+                raise outcome
+            return outcome
+        with patch.object(s, 'collect_new_posts', side_effect=collect), patch.object(s, 'send_email') as email:
+            for _ in range(4):
+                s.main()
+            email.assert_not_called()
+        ledger = s.load_failure_ledger()
+        kinds = [e['kind'] for e in ledger['events']]
+        self.assertEqual(kinds, ['failure', 'recovery', 'failure', 'recovery'])
+
+    def test_surge_of_isolated_failures_emails_once_per_day(self):
+        from datetime import timedelta
+        now = s._now_kst()
+        ledger = s.load_failure_ledger()
+        ledger['events'] = [{
+            'at': (now - timedelta(hours=1, minutes=i)).isoformat(),
+            'kind': 'failure', 'category': 'network_connection',
+            'fail_count': 1, 'reason': '인벤 연결 실패',
+        } for i in range(s.FAILURE_SURGE_THRESHOLD - 1)]
+        s.save_failure_ledger(ledger)
+        _ledger, alert_kind = s.record_failure('인벤 연결 실패', 1, now=now)
+        self.assertEqual(alert_kind, 'surge')
+        s.mark_alert_sent(_ledger, 'surge', now=now)
+        _ledger, alert_kind = s.record_failure('인벤 연결 실패', 1, now=now)
+        self.assertIsNone(alert_kind)
+
+    def test_corrupt_failure_ledger_does_not_block_recording(self):
+        Path(s.FAILURE_EVENTS_FILE).write_text('{broken', encoding='utf-8')
+        ledger, alert_kind = s.record_failure('인벤 연결 실패', 1)
+        self.assertIsNone(alert_kind)
+        self.assertEqual(len(ledger['events']), 1)
+
+    def test_failure_ledger_sanitizes_reason(self):
+        ledger, _kind = s.record_failure(
+            '실패 https://example.com/hook?token=secret token=abc', 1)
+        reason = ledger['events'][0]['reason']
+        self.assertNotIn('secret', reason)
+        self.assertNotIn('abc', reason)
 
     def test_failure_email_subject_contains_specific_timeout_cause(self):
         with patch.object(s, 'send_email', return_value=True) as send:
