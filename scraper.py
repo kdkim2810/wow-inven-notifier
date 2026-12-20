@@ -67,7 +67,16 @@ def _exception_detail(exc):
         # Never include URL query strings, credentials, or long arbitrary payloads.
         message = re.sub(r'https?://[^\s)]+', lambda m: urlparse(m.group(0)).scheme + '://' + (urlparse(m.group(0)).hostname or 'host'), message)
         message = re.sub(r'(?i)(authorization|cookie|token|password)=?[^ ,;)]*', r'\1=[redacted]', message)
-        message = message[:240]
+        # Keep only actionable transport/system diagnostics; arbitrary exception
+        # payloads may contain URLs, test sentinels, or private request data.
+        useful = re.search(
+            r'(?i)(errno\\s*\\d+|name or service not known|temporary failure in name resolution|'
+            r'network is unreachable|connection refused|connection reset|timed out|'
+            r'timed out|certificate verify failed|ssl error|handshake failure|'
+            r'no route to host|broken pipe)',
+            message,
+        )
+        message = message[:240] if useful else ''
         if message and message != name and message not in parts:
             parts.append(f'{name}: {message}')
         reason = getattr(current, 'reason', None)
