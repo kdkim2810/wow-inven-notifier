@@ -27,6 +27,8 @@ LAST_ID_FILE = 'last_id.txt'
 FAIL_COUNT_FILE = 'fail_count.txt'
 FAIL_ALERT_SENT_FILE = 'fail_alert_sent.txt'
 FAILURE_EVENTS_FILE = 'failure_events.json'
+ADAPTIVE_STATE_FILE = 'adaptive_state.json'
+ADAPTIVE_RECENT_CYCLES_MAX = 50
 # 메일은 예외 상황 전용이다. 고립된 일시 실패는 장부에만 기록하고,
 # 1시간(연속 4사이클) 이상 성공이 없거나, 스스로 낫지 않는 유형이거나,
 # 24시간 실패가 급증했을 때만 보낸다.
@@ -140,6 +142,92 @@ def diagnose_network_path(host='www.inven.co.kr', timeout=5):
     return {'dns': 'ok', 'tcp': 'ok', 'tls': 'ok'}
 
 
+# --- 2a 계측: 시도별 경로/결과/지연을 집계만 한다. 동작은 바꾸지 않는다. ---
+_ATTEMPT_LOG = []
+
+
+def _attempt_target(url):
+    path = urlparse(url).path
+    return 'post' if re.fullmatch(r'/board/wow/2972/\d+/?', path) else 'list'
+
+
+def _record_attempt(route, outcome, started, url):
+    _ATTEMPT_LOG.append({
+        'route': route,
+        'outcome': outcome,
+        'target': _attempt_target(url),
+        'latency_ms': int((time.monotonic() - started) * 1000),
+    })
+
+
+def _outcome_of(exc):
+    status = getattr(getattr(exc, 'response', None), 'status_code', None)
+    return f'http_{status}' if status else type(exc).__name__
+
+
+def load_adaptive_state():
+    try:
+        data = json.loads(Path(ADAPTIVE_STATE_FILE).read_text(encoding='utf-8'))
+        if not isinstance(data, dict):
+            raise ValueError('상태 형식 오류')
+    except FileNotFoundError:
+        data = {}
+    except (OSError, ValueError):
+        print('적응 상태 파일 손상: 새 상태로 시작합니다')
+        data = {}
+    data.setdefault('version', 1)
+    data.setdefault('routes', {})
+    data.setdefault('cycles', {'total': 0, 'success': 0, 'failure': 0, 'maintenance': 0})
+    data.setdefault('recent_cycles', [])
+    data.setdefault('updated_at', None)
+    return data
+
+
+def flush_adaptive_state(cycle_outcome, cycle_started=None, now=None):
+    """이번 사이클 시도 기록을 집계해 저장한다. 실패해도 본 작업을 막지 않는다."""
+    global _ATTEMPT_LOG
+    attempts, _ATTEMPT_LOG = _ATTEMPT_LOG, []
+    try:
+        now = now or datetime.now(KST)
+        state = load_adaptive_state()
+        for attempt in attempts:
+            route = state['routes'].setdefault(attempt['route'], {
+                'attempts': 0, 'successes': 0, 'failures': 0,
+                'ewma_success': None, 'total_latency_ms': 0,
+                'outcomes': {}, 'last_success_at': None,
+                'last_failure_at': None, 'last_outcome': None,
+            })
+            success = attempt['outcome'] == 'success'
+            route['attempts'] += 1
+            route['successes' if success else 'failures'] += 1
+            value = 1.0 if success else 0.0
+            route['ewma_success'] = value if route['ewma_success'] is None else round(
+                route['ewma_success'] + 0.2 * (value - route['ewma_success']), 4)
+            route['total_latency_ms'] += attempt['latency_ms']
+            route['outcomes'][attempt['outcome']] = route['outcomes'].get(attempt['outcome'], 0) + 1
+            route['last_outcome'] = attempt['outcome']
+            route['last_success_at' if success else 'last_failure_at'] = now.isoformat()
+        cycles = state['cycles']
+        cycles['total'] = cycles.get('total', 0) + 1
+        cycles[cycle_outcome] = cycles.get(cycle_outcome, 0) + 1
+        state['recent_cycles'].append({
+            'at': now.isoformat(),
+            'outcome': cycle_outcome,
+            'attempts': len(attempts),
+            'routes': [a['route'] for a in attempts],
+            'duration_ms': int((time.monotonic() - cycle_started) * 1000) if cycle_started else None,
+        })
+        state['recent_cycles'] = state['recent_cycles'][-ADAPTIVE_RECENT_CYCLES_MAX:]
+        state['updated_at'] = now.isoformat()
+        temporary = Path(ADAPTIVE_STATE_FILE + '.tmp')
+        temporary.write_text(json.dumps(state, ensure_ascii=False, indent=2) + '\n', encoding='utf-8')
+        temporary.replace(ADAPTIVE_STATE_FILE)
+        return state
+    except Exception as exc:
+        print(f'적응 상태 저장 실패(무시): {type(exc).__name__}')
+        return None
+
+
 def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
     """Fetch Inven with bounded retries and independently diagnosed read-only fallbacks."""
     if retries < 1:
@@ -149,14 +237,18 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
 
     for attempt in range(1, retries + 1):
         print(f'인벤 직접 요청 시작 [{attempt}/{retries}]', flush=True)
+        started = time.monotonic()
         try:
             response = requests.get(url, headers=HEADERS, timeout=(8, 20))
             response.raise_for_status()
             if not response.content:
+                _record_attempt('direct', 'empty_body', started, url)
                 raise RuntimeError('인벤 직접 응답 본문이 비어 있습니다')
+            _record_attempt('direct', 'success', started, url)
             print(f'인벤 직접 응답: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
             return response
         except requests.RequestException as exc:
+            _record_attempt('direct', _outcome_of(exc), started, url)
             last_reason = _http_failure_reason(exc)
             response = getattr(exc, 'response', None)
             status = getattr(response, 'status_code', None)
@@ -199,14 +291,18 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
         # depending on third-party proxy services.
         if all(network_state.get(stage) == 'ok' for stage in ('dns', 'tcp', 'tls')):
             print('DNS/TCP/TLS 경로 복구 확인: 인벤 직접 요청 1회 추가 시도', flush=True)
+            started = time.monotonic()
             try:
                 response = requests.get(url, headers=HEADERS, timeout=(8, 20))
                 response.raise_for_status()
                 if not response.content:
+                    _record_attempt('direct', 'empty_body', started, url)
                     raise RuntimeError('인벤 직접 재응답 본문이 비어 있습니다')
+                _record_attempt('direct', 'success', started, url)
                 print(f'인벤 직접 복구 성공: HTTP {response.status_code}, {len(response.content)} bytes', flush=True)
                 return response
             except requests.RequestException as exc:
+                _record_attempt('direct', _outcome_of(exc), started, url)
                 last_reason = _http_failure_reason(exc)
                 print(f'인벤 직접 복구 재시도 실패: {last_reason}', flush=True)
 
@@ -221,6 +317,7 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
         )
         print(f'인벤 직접 접속 실패({last_reason}): 보조 경로 {len(providers)}곳 순차 확인', flush=True)
         for provider, proxy_url in providers:
+            started = time.monotonic()
             try:
                 response = requests.get(
                     proxy_url,
@@ -236,9 +333,11 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
                     f'{len(response.content)} bytes, {content_type}',
                     flush=True,
                 )
+                _record_attempt(provider, 'success', started, url)
                 response.url = url
                 return response
             except requests.RequestException as exc:
+                _record_attempt(provider, _outcome_of(exc), started, url)
                 reason = _http_failure_reason(exc)
                 headers = getattr(getattr(exc, 'response', None), 'headers', {}) or {}
                 content_type = headers.get('Content-Type', 'unknown')
@@ -247,6 +346,7 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
                 fallback_errors.append(f'{provider}={reason}')
                 print(f'인벤 보조 경로 실패: {provider}, {reason}', flush=True)
             except RuntimeError as exc:
+                _record_attempt(provider, 'short_body', started, url)
                 fallback_errors.append(f'{provider}={str(exc)}')
                 print(f'인벤 보조 경로 실패: {provider}, {exc}', flush=True)
 
@@ -600,6 +700,7 @@ def send_recovery_email(fail_count, outage_seconds=None):
     return sent
 
 def main(dry_run=False):
+    cycle_started = time.monotonic()
     try:
         if not dry_run:
             party_digest.test_webhook_once()
@@ -647,10 +748,13 @@ def main(dry_run=False):
                     print('복구 알림 메일 전송 실패: 본 작업은 정상 종료합니다')
         write_counter(FAIL_COUNT_FILE, 0)
         write_counter(FAIL_ALERT_SENT_FILE, 0)
+        flush_adaptive_state('success', cycle_started)
         return 0
     except Exception as exc:
         if isinstance(exc, RuntimeError) and str(exc) == '인벤 서버 점검 중':
             print('::notice::인벤 서버 점검 중: 상태를 유지하고 다음 실행에서 재시도합니다')
+            if not dry_run:
+                flush_adaptive_state('maintenance', cycle_started)
             return 0
         reason = str(exc) if isinstance(exc, (RuntimeError, ValueError)) else type(exc).__name__
         print(f'실행 실패: {reason}')
@@ -668,6 +772,7 @@ def main(dry_run=False):
                     print(f'실패 장부에 기록만 합니다 (연속 {fail_count}회, 메일 조건 미달)')
             except (OSError, ValueError, RuntimeError):
                 print('실패 횟수 저장 불가: 기존 상태 파일을 보존합니다')
+            flush_adaptive_state('failure', cycle_started)
         return 1
 
 

@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "routes": {},
+  "cycles": {
+    "total": 0,
+    "success": 0,
+    "failure": 0,
+    "maintenance": 0
+  },
+  "recent_cycles": [],
+  "updated_at": null
+}

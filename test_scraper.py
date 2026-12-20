@@ -448,3 +448,67 @@ if __name__ == '__main__':
     unittest.main()
 
 # Discord title regression tests are in test_discord_titles.py.
+
+
+class AdaptiveInstrumentationTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path(s.LAST_ID_FILE).write_text('100')
+        Path(s.FAIL_COUNT_FILE).write_text('0')
+        s._ATTEMPT_LOG.clear()
+        self.webhook = patch.object(s, 'WEBHOOK_URL', 'https://example.invalid/webhook')
+        self.webhook.start()
+
+    def tearDown(self):
+        self.webhook.stop()
+        s._ATTEMPT_LOG.clear()
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def test_success_cycle_records_route_stats(self):
+        response = SimpleNamespace(status_code=200, content=b'x' * 600, text=listing(100), raise_for_status=lambda: None)
+        with patch.object(s.requests, 'get', return_value=response):
+            self.assertEqual(s.main(), 0)
+        state = s.load_adaptive_state()
+        self.assertEqual(state['cycles'], {'total': 1, 'success': 1, 'failure': 0, 'maintenance': 0})
+        direct = state['routes']['direct']
+        self.assertEqual(direct['attempts'], 1)
+        self.assertEqual(direct['successes'], 1)
+        self.assertEqual(direct['ewma_success'], 1.0)
+        self.assertEqual(state['recent_cycles'][0]['outcome'], 'success')
+
+    def test_failed_cycle_records_attempt_outcomes_without_email(self):
+        with patch.object(s.requests, 'get', side_effect=requests.ConnectTimeout('slow')), \
+             patch.object(s.time, 'sleep'), \
+             patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}), \
+             patch.object(s, 'send_email') as email:
+            self.assertEqual(s.main(), 1)
+            email.assert_not_called()
+        state = s.load_adaptive_state()
+        self.assertEqual(state['cycles']['failure'], 1)
+        direct = state['routes']['direct']
+        self.assertGreaterEqual(direct['attempts'], 3)
+        self.assertEqual(direct['outcomes'].get('ConnectTimeout'), direct['attempts'])
+        self.assertEqual(direct['ewma_success'], 0.0)
+
+    def test_proxy_success_is_recorded_by_provider(self):
+        ok = SimpleNamespace(status_code=200, content=b'x' * 600, text=listing(100), headers={}, raise_for_status=lambda: None)
+        with patch.object(s.requests, 'get', side_effect=[requests.ConnectionError('down')] * 3 + [ok]), \
+             patch.object(s.time, 'sleep'), \
+             patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
+            self.assertEqual(s.main(), 0)
+        state = s.load_adaptive_state()
+        self.assertEqual(state['routes']['AllOrigins']['successes'], 1)
+        self.assertEqual(state['routes']['direct']['failures'], 3)
+
+    def test_dry_run_writes_no_adaptive_state(self):
+        with patch.object(s, 'collect_new_posts', return_value=[]):
+            self.assertEqual(s.main(dry_run=True), 0)
+        self.assertFalse(Path(s.ADAPTIVE_STATE_FILE).exists())
+
+    def test_corrupt_adaptive_state_does_not_block_flush(self):
+        Path(s.ADAPTIVE_STATE_FILE).write_text('{broken', encoding='utf-8')
+        state = s.flush_adaptive_state('success')
+        self.assertEqual(state['cycles']['total'], 1)
