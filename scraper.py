@@ -39,7 +39,9 @@ PROXY_FINAL_TIMEOUT = (8, 36)
 # 1시간(연속 4사이클) 이상 성공이 없거나, 스스로 낫지 않는 유형이거나,
 # 24시간 실패가 급증했을 때만 보낸다.
 FAILURE_ALERT_THRESHOLD = 4
-FAILURE_SURGE_THRESHOLD = 12
+# 고립 실패가 하루 12회 수준으로 일상적으로 발생하는 것이 실측돼(2026-12-21),
+# 급증 기준은 그 두 배인 24회(하루 사이클의 1/4)로 둔다.
+FAILURE_SURGE_THRESHOLD = 24
 FAILURE_EVENTS_MAX = 200
 ACTIONABLE_CATEGORIES = {'parse', 'state', 'config', 'discord_actionable'}
 KST = timezone(timedelta(hours=9))
