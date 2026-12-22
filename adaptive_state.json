@@ -2,19 +2,19 @@
   "version": 1,
   "routes": {
     "direct": {
-      "attempts": 275,
-      "successes": 209,
+      "attempts": 278,
+      "successes": 212,
       "failures": 66,
       "ewma_success": 0.9998,
-      "total_latency_ms": 923633,
+      "total_latency_ms": 926837,
       "outcomes": {
-        "success": 208,
+        "success": 211,
         "ReadTimeout": 12,
         "ConnectTimeout": 12,
         "ConnectionError": 42,
         "success_slow": 1
       },
-      "last_success_at": "2026-12-22T16:00:51.963307+09:00",
+      "last_success_at": "2026-12-22T16:15:35.328156+09:00",
       "last_failure_at": "2026-12-22T06:31:42.363955+09:00",
       "last_outcome": "success",
       "consecutive_failures": 0
@@ -64,21 +64,12 @@
     }
   },
   "cycles": {
-    "total": 133,
-    "success": 117,
+    "total": 134,
+    "success": 118,
     "failure": 16,
     "maintenance": 0
   },
   "recent_cycles": [
-    {
-      "at": "2026-12-22T03:45:30.733588+09:00",
-      "outcome": "success",
-      "attempts": 1,
-      "routes": [
-        "direct"
-      ],
-      "duration_ms": 1770
-    },
     {
       "at": "2026-12-22T04:00:53.140808+09:00",
       "outcome": "success",
@@ -561,7 +552,18 @@
         "direct"
       ],
       "duration_ms": 4699
+    },
+    {
+      "at": "2026-12-22T16:15:35.328156+09:00",
+      "outcome": "success",
+      "attempts": 3,
+      "routes": [
+        "direct",
+        "direct",
+        "direct"
+      ],
+      "duration_ms": 4541
     }
   ],
-  "updated_at": "2026-12-22T16:00:51.963307+09:00"
+  "updated_at": "2026-12-22T16:15:35.328156+09:00"
 }
