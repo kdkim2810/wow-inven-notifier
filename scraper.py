@@ -35,6 +35,11 @@ DIRECT_TIMEOUT = (8, 20)
 DIRECT_FINAL_TIMEOUT = (8, 40)
 PROXY_TIMEOUT = (8, 18)
 PROXY_FINAL_TIMEOUT = (8, 36)
+# 연속 실패가 쌓인 보조 경로는 하루 동안 건너뛰고, 쿨다운이 끝나면
+# 한 번 다시 확인(프로브)한다. CorsProxy/CodeTabs가 16회 연속 실패로
+# 죽은 경로임이 실측돼(2026-12-22) 매 사이클 두드리지 않기 위함이다.
+ROUTE_COOLDOWN_CONSECUTIVE_FAILURES = 8
+ROUTE_COOLDOWN_HOURS = 24
 # 메일은 예외 상황 전용이다. 고립된 일시 실패는 장부에만 기록하고,
 # 1시간(연속 4사이클) 이상 성공이 없거나, 스스로 낫지 않는 유형이거나,
 # 24시간 실패가 급증했을 때만 보낸다.
@@ -206,6 +211,11 @@ def flush_adaptive_state(cycle_outcome, cycle_started=None, now=None):
                 'last_failure_at': None, 'last_outcome': None,
             })
             success = attempt['outcome'] in ('success', 'success_slow')
+            if 'consecutive_failures' not in route:
+                # 기존 상태에는 연속 실패 수가 없다. 성공이 한 번도 없으면
+                # 누적 실패 전체가 연속 실패로 이어진 것으로 본다.
+                route['consecutive_failures'] = route['failures'] if route['successes'] == 0 else 0
+            route['consecutive_failures'] = 0 if success else route['consecutive_failures'] + 1
             route['attempts'] += 1
             route['successes' if success else 'failures'] += 1
             value = 1.0 if success else 0.0
@@ -240,6 +250,22 @@ def _success_outcome(started, normal_read_seconds):
     # 늘린 timeout 덕분에 살았는지 구분할 수 있게 느린 성공을 따로 기록한다.
     elapsed = time.monotonic() - started
     return 'success_slow' if elapsed > normal_read_seconds else 'success'
+
+
+def _route_in_cooldown(route_stats, now=None):
+    """연속 실패가 기준 이상이고 마지막 실패가 쿨다운 기간 안이면 True."""
+    if not route_stats:
+        return False
+    consecutive = route_stats.get('consecutive_failures')
+    if consecutive is None:
+        consecutive = route_stats.get('failures', 0) if route_stats.get('successes', 0) == 0 else 0
+    if consecutive < ROUTE_COOLDOWN_CONSECUTIVE_FAILURES:
+        return False
+    last_failure = _parse_time(route_stats.get('last_failure_at'))
+    if last_failure is None:
+        return False
+    now = now or datetime.now(KST)
+    return now - last_failure < timedelta(hours=ROUTE_COOLDOWN_HOURS)
 
 
 def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
@@ -330,14 +356,20 @@ def fetch_with_retry(url, retries=4, delay=4, proxy_fallback=False):
             ('CorsProxy', 'https://corsproxy.io/?url=' + encoded),
             ('CodeTabs', 'https://api.codetabs.com/v1/proxy?quest=' + encoded),
         )
-        print(f'인벤 직접 접속 실패({last_reason}): 보조 경로 {len(providers)}곳 순차 확인', flush=True)
-        for index, (provider, proxy_url) in enumerate(providers):
+        route_stats = load_adaptive_state().get('routes', {})
+        active = [(name, u) for name, u in providers if not _route_in_cooldown(route_stats.get(name))]
+        skipped = [name for name, _ in providers if (name, _) not in active]
+        for name in skipped:
+            print(f'인벤 보조 경로 쿨다운 중이라 건너뜀: {name}', flush=True)
+            fallback_errors.append(f'{name}=쿨다운 중(연속 실패)')
+        print(f'인벤 직접 접속 실패({last_reason}): 보조 경로 {len(active)}곳 순차 확인', flush=True)
+        for index, (provider, proxy_url) in enumerate(active):
             started = time.monotonic()
             try:
                 response = requests.get(
                     proxy_url,
                     headers={'User-Agent': HEADERS['User-Agent'], 'Accept': 'text/html,*/*'},
-                    timeout=PROXY_FINAL_TIMEOUT if index == len(providers) - 1 else PROXY_TIMEOUT,
+                    timeout=PROXY_FINAL_TIMEOUT if index == len(active) - 1 else PROXY_TIMEOUT,
                 )
                 response.raise_for_status()
                 if not response.content or len(response.content) < 500:

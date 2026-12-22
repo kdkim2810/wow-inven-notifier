@@ -1,3 +1,4 @@
+import json
 import os
 import tempfile
 import unittest
@@ -535,3 +536,57 @@ class FinalAttemptTimeoutTests(unittest.TestCase):
     def test_slow_success_is_recorded_separately(self):
         self.assertEqual(s._success_outcome(s.time.monotonic() - 25, 20), 'success_slow')
         self.assertEqual(s._success_outcome(s.time.monotonic(), 20), 'success')
+
+
+class RouteCooldownTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path(s.LAST_ID_FILE).write_text('100')
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def _write_state(self, last_failure_at):
+        state = {'version': 1, 'routes': {
+            'AllOrigins': {'attempts': 17, 'successes': 1, 'failures': 16,
+                           'last_failure_at': last_failure_at},
+            'CorsProxy': {'attempts': 16, 'successes': 0, 'failures': 16,
+                          'last_failure_at': last_failure_at},
+            'CodeTabs': {'attempts': 16, 'successes': 0, 'failures': 16,
+                         'last_failure_at': last_failure_at},
+        }, 'cycles': {'total': 0, 'success': 0, 'failure': 0, 'maintenance': 0},
+            'recent_cycles': [], 'updated_at': None}
+        Path(s.ADAPTIVE_STATE_FILE).write_text(json.dumps(state), encoding='utf-8')
+
+    def test_dead_proxies_are_skipped_during_cooldown(self):
+        now = s.datetime.now(s.KST)
+        self._write_state(now.isoformat())
+        with patch.object(s.requests, 'get', side_effect=requests.ReadTimeout()) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
+            with self.assertRaisesRegex(RuntimeError, 'CorsProxy=쿨다운.*CodeTabs=쿨다운'):
+                s.fetch_with_retry(s.BOARD_URL, retries=1, delay=0, proxy_fallback=True)
+        urls = [call.args[0] for call in get.call_args_list]
+        self.assertEqual(len(urls), 2)  # 직접 1회 + AllOrigins만
+        self.assertIn('api.allorigins.win', urls[1])
+
+    def test_dead_proxies_are_probed_after_cooldown(self):
+        old = s.datetime.now(s.KST) - s.timedelta(hours=25)
+        self._write_state(old.isoformat())
+        with patch.object(s.requests, 'get', side_effect=requests.ReadTimeout()) as get, patch.object(s.time, 'sleep'), patch.object(s.random, 'uniform', return_value=0), patch.object(s, 'diagnose_network_path', return_value={'dns': 'failed', 'tcp': 'not_run', 'tls': 'not_run'}):
+            with self.assertRaises(RuntimeError):
+                s.fetch_with_retry(s.BOARD_URL, retries=1, delay=0, proxy_fallback=True)
+        self.assertEqual(get.call_count, 4)  # 직접 1회 + 프록시 3곳 프로브
+
+    def test_consecutive_failures_tracked_and_reset(self):
+        s._ATTEMPT_LOG = [
+            {'route': 'CorsProxy', 'outcome': 'http_401', 'target': 'list', 'latency_ms': 90},
+        ]
+        state = s.flush_adaptive_state('failure')
+        self.assertEqual(state['routes']['CorsProxy']['consecutive_failures'], 1)
+        s._ATTEMPT_LOG = [
+            {'route': 'CorsProxy', 'outcome': 'success', 'target': 'list', 'latency_ms': 90},
+        ]
+        state = s.flush_adaptive_state('success')
+        self.assertEqual(state['routes']['CorsProxy']['consecutive_failures'], 0)
