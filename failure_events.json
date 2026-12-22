@@ -306,9 +306,15 @@
       "category": "network_timeout",
       "fail_count": 2,
       "reason": "인벤 직접 접속 3회 실패(ConnectTimeout: ConnectTimeout: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Max retries exceeded with url: /board/wow/2972/523706 (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.inven.co.kr', port=443) at 0x7fa5758b4380>, 'Connection to www.inven.co.k <- MaxRetryError: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Max retries exceeded with url: /board/wow/2972/523706 (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.inven.co.kr', port=443) at "
+    },
+    {
+      "at": "2026-12-23T07:31:01.138768+09:00",
+      "kind": "recovery",
+      "outage_seconds": 1747,
+      "alert_was_sent": false
     }
   ],
-  "outage_started_at": "2026-12-23T07:01:53.527764+09:00",
+  "outage_started_at": null,
   "alert_sent_at": null,
   "last_surge_alert_at": "2026-12-21T23:16:27.520558+09:00"
 }

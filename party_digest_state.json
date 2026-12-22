@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 523707,
+      "title": "[레이드] 금 낮1시 올신or178 구인합니다",
+      "link": "https://www.inven.co.kr/board/wow/2972/523707",
+      "added_at": "2026-12-22T22:30:57.715904+00:00",
+      "status": "open",
+      "kind": "울라텍",
+      "category": "키식스"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-23-06"
 }
