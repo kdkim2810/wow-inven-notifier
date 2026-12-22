@@ -2,20 +2,20 @@
   "version": 1,
   "routes": {
     "direct": {
-      "attempts": 388,
-      "successes": 292,
-      "failures": 96,
-      "ewma_success": 0.3384,
-      "total_latency_ms": 1222442,
+      "attempts": 393,
+      "successes": 293,
+      "failures": 100,
+      "ewma_success": 0.2133,
+      "total_latency_ms": 1258443,
       "outcomes": {
-        "success": 291,
+        "success": 292,
         "ReadTimeout": 12,
-        "ConnectTimeout": 24,
+        "ConnectTimeout": 28,
         "ConnectionError": 60,
         "success_slow": 1
       },
-      "last_success_at": "2026-12-23T06:45:42.749369+09:00",
-      "last_failure_at": "2026-12-23T07:01:53.528704+09:00",
+      "last_success_at": "2026-12-23T07:16:34.828616+09:00",
+      "last_failure_at": "2026-12-23T07:16:34.828616+09:00",
       "last_outcome": "ConnectTimeout",
       "consecutive_failures": 3
     },
@@ -68,21 +68,12 @@
     }
   },
   "cycles": {
-    "total": 193,
+    "total": 194,
     "success": 169,
-    "failure": 24,
+    "failure": 25,
     "maintenance": 0
   },
   "recent_cycles": [
-    {
-      "at": "2026-12-22T18:45:36.332836+09:00",
-      "outcome": "success",
-      "attempts": 1,
-      "routes": [
-        "direct"
-      ],
-      "duration_ms": 2272
-    },
     {
       "at": "2026-12-22T19:00:50.716853+09:00",
       "outcome": "success",
@@ -580,7 +571,20 @@
         "CodeTabs"
       ],
       "duration_ms": 62314
+    },
+    {
+      "at": "2026-12-23T07:16:34.828616+09:00",
+      "outcome": "failure",
+      "attempts": 5,
+      "routes": [
+        "direct",
+        "direct",
+        "direct",
+        "direct",
+        "direct"
+      ],
+      "duration_ms": 58577
     }
   ],
-  "updated_at": "2026-12-23T07:01:53.528704+09:00"
+  "updated_at": "2026-12-23T07:16:34.828616+09:00"
 }
