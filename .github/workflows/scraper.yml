@@ -44,10 +44,14 @@ jobs:
         run: python -m pip install requests beautifulsoup4
 
       - name: 회귀 테스트
+        if: github.event_name == 'push'
         run: python -m unittest -v
 
       - name: 배포 후 접속 및 파싱 점검
         if: github.event_name == 'push'
+        # 인벤 접속이 일시적으로 안 되는 순간에 푸시하면 점검 실패로
+        # GitHub Run failed 메일이 온다. 점검 결과는 로그로만 남긴다.
+        continue-on-error: true
         run: python -u scraper.py --dry-run
 
       - name: 파티 상세 웹훅 최초 실발송 테스트
@@ -87,8 +91,8 @@ jobs:
         run: |
           echo '::warning::스크래퍼 실행 실패. 상세 로그와 연속 실패 횟수를 확인하세요.'
           echo '### 스크래퍼 실행 실패' >> "$GITHUB_STEP_SUMMARY"
-          echo '상세 원인은 스크래퍼 실행 로그에 기록됩니다. 연속 3회 실패하면 상세 메일을 발송합니다.' >> "$GITHUB_STEP_SUMMARY"
+          echo '상세 원인은 스크래퍼 실행 로그에 기록됩니다. 고립 실패는 failure_events.json 장부에만 기록하고, 연속 4사이클 실패·치명 유형·24시간 실패 24회 이상일 때만 메일을 발송합니다.' >> "$GITHUB_STEP_SUMMARY"
 
       - name: 변경된 상태 파일 저장 (커밋 & 푸시)
         if: always() && github.event_name == 'workflow_dispatch' && !inputs.test_email
-        run: bash save_state.sh last_id.txt fail_count.txt fail_alert_sent.txt party_digest_state.json party_review_queue.json party_webhook_test.json
+        run: bash save_state.sh last_id.txt fail_count.txt fail_alert_sent.txt party_digest_state.json party_review_queue.json party_webhook_test.json failure_events.json adaptive_state.json
