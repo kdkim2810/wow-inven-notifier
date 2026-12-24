@@ -590,3 +590,27 @@ class RouteCooldownTests(unittest.TestCase):
         ]
         state = s.flush_adaptive_state('success')
         self.assertEqual(state['routes']['CorsProxy']['consecutive_failures'], 0)
+
+
+class DeliveryAtomicityTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path(s.LAST_ID_FILE).write_text('100')
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def test_queue_failure_blocks_alert_and_checkpoint(self):
+        post = {'id': 101, 'title': '키식스 법사 구인', 'link': 'https://x/101'}
+        with patch.object(s, 'collect_new_posts', return_value=[post]), \
+             patch.object(s, 'fetch_post_body', return_value='본문'), \
+             patch.object(s.party_digest, 'add_post', side_effect=RuntimeError('파티 알림 대기열 상태 파일 손상')), \
+             patch.object(s, 'send_discord_msg') as send, \
+             patch.object(s, 'WEBHOOK_URL', 'https://discord.example/hook'):
+            result = s.main()
+        self.assertEqual(result, 1)
+        send.assert_not_called()
+        self.assertEqual(Path(s.LAST_ID_FILE).read_text(), '100')

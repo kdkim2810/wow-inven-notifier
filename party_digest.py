@@ -8,6 +8,9 @@ CONTROL_FILE = Path("party_alert_control.json")
 STATE_FILE = Path("party_digest_state.json")
 WEBHOOK_ENV = "DISCORD_PARTY_WEBHOOK"
 MAX_AGE_HOURS = 4
+REVIEW_QUEUE_MAX = 50
+REVIEW_QUEUE_MAX_AGE_DAYS = 7
+DISCORD_MESSAGE_LIMIT = 1900
 
 RECRUIT = re.compile(r"(구함|구인|모집|자리|모셔요|모셔|모십니다|구합니다|충원|합류|대타|한\s*자리|자리\s*있)", re.I)
 NEXT_SEASON = re.compile(r"(3\s*시즌)", re.I)
@@ -45,6 +48,9 @@ def mage_eligibility(title, body):
         return "review"
     if GENERAL_MAGE_ROLES.search(text):
         return "include"
+    # 탱커·힐러 자리만 여는 글은 법사가 들어갈 자리가 없으므로 검토 대상이 아니다.
+    if re.search(r"(탱커|탱[0-9]?|죽탱|보기|전탱|악탱|양조|힐러|힐사제|신사|수사|회드|운무|복술|신기|보존)", text, re.I):
+        return "exclude"
     return "review"
 
 def enabled():
@@ -93,7 +99,7 @@ def classify(title, body):
     else:
         category = "울라텍 · 트라이"
     return {"status": "completed" if COMPLETED.search(title) else "open",
-            "kind": "울라텍" if is_ulatek else "키식스", "category": category}
+            "kind": "키식스" if is_keysix else "울라텍", "category": category}
 
 def load_state():
     try:
@@ -130,6 +136,23 @@ def save_review_queue(queue):
     temp.write_text(json.dumps(queue, ensure_ascii=False, indent=2), encoding="utf-8")
     temp.replace(path)
 
+def prune_review_queue(queue, now=None):
+    """오래된 검토 항목을 버리고 보관함 크기를 상한으로 제한한다."""
+    now = now or datetime.now(timezone.utc)
+    kept = []
+    for item in queue.get("posts", []):
+        try:
+            added = datetime.fromisoformat(item["added_at"])
+            if added.tzinfo is None:
+                added = added.replace(tzinfo=timezone.utc)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if now - added <= timedelta(days=REVIEW_QUEUE_MAX_AGE_DAYS):
+            kept.append(item)
+    queue["posts"] = kept[-REVIEW_QUEUE_MAX:]
+    return queue
+
+
 def add_post(post, body):
     if not enabled():
         return
@@ -137,7 +160,7 @@ def add_post(post, body):
     text = f"{title} {body or ''}"
     if NEXT_SEASON.search(text) or not RECRUIT.search(text) or not ROLE.search(text):
         return
-    if not (ULATEK.search(text) or KNOWN_CLEAR.search(text) or REKILL.search(text) or KEYSIX.search(text)):
+    if not (ULATEK.search(text) or KNOWN_CLEAR.search(text) or REKILL.search(text) or KEYSIX.search(text) or ULATEK_ROUTE.search(text)):
         return
     if DISCUSSION.search(title) and not re.search(r"(구함|구인|모집|구합니다|모십니다)", title):
         return
@@ -145,16 +168,17 @@ def add_post(post, body):
         return
     eligibility = mage_eligibility(title, body)
     if eligibility == "review":
-        queue = load_review_queue()
+        queue = prune_review_queue(load_review_queue())
         if not any(str(item.get("id")) == str(post.get("id")) for item in queue["posts"]):
             queue["posts"].append({
                 "id": post.get("id"),
                 "title": title,
-                "body": body or "",
+                # 본문 전체를 커밋 히스토리에 남기지 않는다. 판단 근거는 링크로 확인한다.
                 "link": post.get("link", ""),
                 "added_at": datetime.now(timezone.utc).isoformat(),
                 "reason": "모집 대상 클래스에 법사 포함 여부를 자동 판별하기 어려움"
             })
+            prune_review_queue(queue)
             save_review_queue(queue)
             print(f"파찾 상세 수동 검토 보관: {post.get('id')}")
         return
@@ -213,10 +237,70 @@ def current_kst_hour(now=None):
     current = (now or datetime.now(timezone.utc)).astimezone(kst)
     return current, current.strftime("%Y-%m-%d-%H")
 
+def split_message(message, limit=DISCORD_MESSAGE_LIMIT):
+    """Discord 길이 제한 안에 들어가도록 줄 단위로 나눈다."""
+    chunks, current = [], ""
+    for line in message.split("\n"):
+        while len(line) > limit:
+            if current:
+                chunks.append(current)
+                current = ""
+            chunks.append(line[:limit])
+            line = line[limit:]
+        candidate = f"{current}\n{line}" if current else line
+        if len(candidate) > limit:
+            chunks.append(current)
+            current = line
+        else:
+            current = candidate
+    if current:
+        chunks.append(current)
+    return chunks or [""]
+
+
+def _post_webhook(webhook, content):
+    import time
+    import requests
+    for attempt in range(3):
+        response = requests.post(webhook, json={"content": content, "allowed_mentions": {"parse": []}},
+                                 timeout=(10, 30), allow_redirects=False)
+        if 200 <= response.status_code < 300:
+            return
+        if response.status_code == 429 and attempt < 2:
+            try:
+                wait = float(response.json().get("retry_after", 5))
+            except (ValueError, TypeError, AttributeError):
+                wait = 5
+            if wait > 60:
+                break
+            time.sleep(max(wait, 1))
+            continue
+        break
+    raise RuntimeError(f"파티 상세 웹훅 전송 실패: HTTP {response.status_code}")
+
+
 def is_digest_send_time(state, now=None):
     current, hour_key = current_kst_hour(now)
     # 외부 15분 주기 cron 중 KST 3시간 간격(00, 03, ..., 21시)의 첫 실행만 발송한다.
-    return current.hour % 3 == 0 and current.minute < 15 and state.get("last_sent_hour") != hour_key
+    if state.get("last_sent_hour") == hour_key:
+        return False
+    if current.hour % 3 == 0 and current.minute < 15:
+        return True
+    # 발송 창을 놓쳤으면, 발송 시각 전에 쌓인 글이 있을 때만 늦게라도 보낸다.
+    # (다음 3시간 뒤로 밀리면 오래된 글이 버려지기 때문)
+    slot_start = current.replace(minute=0, second=0, microsecond=0)
+    slot_start = slot_start.replace(hour=current.hour - current.hour % 3)
+    slot_key = slot_start.strftime("%Y-%m-%d-%H")
+    if state.get("last_sent_hour") == slot_key:
+        return False
+    for item in state.get("posts", []):
+        try:
+            added = datetime.fromisoformat(item["added_at"]).astimezone(slot_start.tzinfo)
+        except (KeyError, ValueError, TypeError):
+            continue
+        if added < slot_start:
+            return True
+    return False
 
 def tick_and_maybe_send():
     if not enabled():
@@ -227,17 +311,24 @@ def tick_and_maybe_send():
         current, _ = current_kst_hour()
         print(f"파티 상세 집계 대기: 다음 3시간 단위 발송 (현재 KST {current:%H:%M})")
         return
-    _, hour_key = current_kst_hour()
+    current, _ = current_kst_hour()
+    slot_start = current.replace(hour=current.hour - current.hour % 3, minute=0, second=0, microsecond=0)
+    hour_key = slot_start.strftime("%Y-%m-%d-%H")
     message, fresh = build_message(state["posts"])
     state["posts"] = fresh
     webhook = os.environ.get(WEBHOOK_ENV)
     if not webhook:
         raise RuntimeError("DISCORD_PARTY_WEBHOOK Secret 누락 또는 Actions 환경변수 미설정")
-    import requests
-    response = requests.post(webhook, json={"content": message, "allowed_mentions": {"parse": []}},
-                             timeout=(10, 30), allow_redirects=False)
-    if not 200 <= response.status_code < 300:
-        raise RuntimeError(f"파티 상세 웹훅 전송 실패: HTTP {response.status_code}")
+    for chunk in split_message(message):
+        _post_webhook(webhook, chunk)
+    try:
+        queue = load_review_queue()
+        before = len(queue["posts"])
+        prune_review_queue(queue)
+        if len(queue["posts"]) != before:
+            save_review_queue(queue)
+    except RuntimeError:
+        pass
     # 발송 성공 후에만 해당 배치를 비우고 해당 시각의 중복 발송을 막는다.
     state["posts"] = []
     state["last_sent_hour"] = hour_key

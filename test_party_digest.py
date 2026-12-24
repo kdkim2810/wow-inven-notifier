@@ -65,14 +65,14 @@ class PartyDigestTests(unittest.TestCase):
         self.assertEqual(p.mage_eligibility("울라텍 딜러 구인", "딜러: 냥꾼1, 전클1"), "include")
         self.assertEqual(p.mage_eligibility("울라텍 원딜 구인", "원딜: 조드1, 법사1"), "include")
 
-    def test_ambiguous_class_mentions_are_archived_with_full_body(self):
+    def test_ambiguous_class_mentions_are_archived_without_body(self):
         post = {"id": 123, "title": "키식스 딜러 모집", "link": "https://inven.example/123"}
         body = "냥꾼 조드도 가능 여부 확인 필요\n일정은 추후 공지"
         p.add_post(post, body)
         queue = json.loads(Path("party_review_queue.json").read_text(encoding="utf-8"))
         self.assertEqual(len(queue["posts"]), 1)
         self.assertEqual(queue["posts"][0]["title"], post["title"])
-        self.assertEqual(queue["posts"][0]["body"], body)
+        self.assertNotIn("body", queue["posts"][0])
         self.assertEqual(queue["posts"][0]["id"], 123)
 
     def test_explicit_non_mage_roster_is_not_added_to_digest_or_review(self):
@@ -186,3 +186,60 @@ class PartyDigestTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class DigestRobustnessTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path("party_alert_control.json").write_text('{"enabled": true}')
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def test_route_only_post_reaches_digest_queue(self):
+        post = {"id": 201, "title": "신화 1,7,8 원딜 구인", "link": "https://x/201"}
+        p.add_post(post, "")
+        state = json.loads(Path("party_digest_state.json").read_text(encoding="utf-8"))
+        self.assertEqual([item["id"] for item in state["posts"]], [201])
+
+    def test_tank_only_post_is_excluded_not_reviewed(self):
+        self.assertEqual(p.mage_eligibility("키식스 탱커 구인", ""), "exclude")
+        post = {"id": 202, "title": "키식스 탱커 구인", "link": "https://x/202"}
+        p.add_post(post, "")
+        self.assertFalse(Path("party_review_queue.json").exists())
+
+    def test_keysix_kind_matches_category_when_both_named(self):
+        result = p.classify("울라텍 178 키식스 법사 구인", "")
+        self.assertEqual(result["kind"], "키식스")
+        self.assertEqual(result["category"], "키식스")
+
+    def test_split_message_respects_limit(self):
+        message = "\n".join(f"line {i} " + "x" * 100 for i in range(60))
+        chunks = p.split_message(message, limit=500)
+        self.assertTrue(all(len(c) <= 500 for c in chunks))
+        self.assertEqual("\n".join(chunks), message)
+
+    def test_review_queue_prunes_old_and_caps_size(self):
+        now = p.datetime.now(p.timezone.utc)
+        queue = {"posts": [
+            {"id": i, "added_at": (now - p.timedelta(days=8)).isoformat()} for i in range(3)
+        ] + [
+            {"id": 100 + i, "added_at": now.isoformat()} for i in range(60)
+        ]}
+        p.prune_review_queue(queue, now=now)
+        self.assertEqual(len(queue["posts"]), p.REVIEW_QUEUE_MAX)
+        self.assertTrue(all(item["id"] >= 100 for item in queue["posts"]))
+
+    def test_missed_send_window_catches_up_for_queued_posts(self):
+        kst = p.timezone(p.timedelta(hours=9))
+        added = p.datetime(2026, 12, 24, 2, 30, tzinfo=kst)
+        state = {"posts": [{"id": 1, "added_at": added.isoformat()}], "last_sent_hour": "2026-12-24-00"}
+        missed = p.datetime(2026, 12, 24, 3, 16, tzinfo=kst)
+        self.assertTrue(p.is_digest_send_time(state, now=missed))
+        state["last_sent_hour"] = "2026-12-24-03"
+        self.assertFalse(p.is_digest_send_time(state, now=missed))
+        empty = {"posts": [], "last_sent_hour": "2026-12-24-00"}
+        self.assertFalse(p.is_digest_send_time(empty, now=missed))

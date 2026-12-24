@@ -774,8 +774,11 @@ def main(dry_run=False):
                 print(f"::warning::게시글 본문을 확인할 수 없어 건너뜀: {post['id']}")
                 write_counter(LAST_ID_FILE, post['id'])
                 continue
-            send_discord_msg(post['title'], post['link'])
+            # 다이제스트 큐를 먼저 넣는다(중복은 ID로 걸러짐). 큐 추가가
+            # 실패하면 알림도 체크포인트도 진행하지 않아 다음 사이클에
+            # 처음부터 다시 처리하고, 알림이 실패해도 큐는 한 번만 쌓인다.
             party_digest.add_post(post, body)
+            send_discord_msg(post['title'], post['link'])
             # 알림 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
         party_digest.tick_and_maybe_send()
