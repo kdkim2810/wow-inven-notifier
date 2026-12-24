@@ -10,7 +10,7 @@
 - `python scraper.py`: 정상 운영 (기존 GitHub Secrets 사용)
 - `python scraper.py --dry-run`: 실제 인벤 접속/파싱만 확인. 알림 전송과 상태 변경 없음
 - `python -m unittest -v`: 외부 전송 없이 회귀 테스트
-- 코드 push 시 테스트와 dry-run을 자동 실행합니다. 정기 실행과 동일한 concurrency 그룹을 사용합니다.
+- 코드 push 시 푸시한 브랜치의 코드로 테스트와 dry-run을 자동 실행합니다. `main` push는 정기 실행과 같은 concurrency 그룹을, 다른 브랜치는 별도 그룹을 사용합니다. 웹훅 테스트와 상태 저장은 `main`에서만 실행합니다.
 
 ## 상태와 장애 처리
 

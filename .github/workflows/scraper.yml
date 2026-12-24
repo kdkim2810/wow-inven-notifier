@@ -21,7 +21,8 @@ permissions:
   contents: write
 
 concurrency:
-  group: wow-inven-scraper
+  # 작업 브랜치의 점검이 대기 중인 정기 수집을 밀어내지 않도록 그룹을 나눈다.
+  group: ${{ github.event_name == 'push' && github.ref != 'refs/heads/main' && format('wow-inven-ci-{0}', github.ref) || 'wow-inven-scraper' }}
   cancel-in-progress: false
 
 jobs:
@@ -32,7 +33,8 @@ jobs:
       - name: 저장소 코드 가져오기
         uses: actions/checkout@v7.0.1
         with:
-          ref: main
+          # push는 푸시된 브랜치를 점검하고, 수집과 상태 저장은 항상 main에서 한다.
+          ref: ${{ github.event_name == 'push' && github.ref || 'main' }}
           fetch-depth: 0
 
       - name: 파이썬 환경 설정
@@ -55,13 +57,13 @@ jobs:
         run: python -u scraper.py --dry-run
 
       - name: 파티 상세 웹훅 최초 실발송 테스트
-        if: github.event_name == 'push'
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
         env:
           DISCORD_PARTY_WEBHOOK: ${{ secrets.DISCORD_PARTY_WEBHOOK }}
         run: python -u -c "import party_digest; party_digest.test_webhook_once()"
 
       - name: 최초 웹훅 테스트 상태 저장
-        if: always() && github.event_name == 'push'
+        if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         run: bash save_state.sh party_webhook_test.json
 
       - name: 크롤러 스크립트 실행
