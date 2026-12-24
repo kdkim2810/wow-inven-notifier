@@ -233,6 +233,28 @@ class DigestRobustnessTests(unittest.TestCase):
         self.assertEqual(len(queue["posts"]), p.REVIEW_QUEUE_MAX)
         self.assertTrue(all(item["id"] >= 100 for item in queue["posts"]))
 
+    def test_review_queue_drops_legacy_body(self):
+        now = p.datetime.now(p.timezone.utc)
+        queue = {"posts": [{"id": 1, "title": "제목", "link": "링크", "body": "연락처", "added_at": now.isoformat()}]}
+        p.prune_review_queue(queue, now=now)
+        self.assertEqual(queue["posts"], [{"id": 1, "title": "제목", "link": "링크", "added_at": now.isoformat()}])
+
+    def test_digest_send_persists_legacy_body_removal(self):
+        now = p.datetime.now(p.timezone.utc)
+        with tempfile.TemporaryDirectory() as directory:
+            cwd = os.getcwd()
+            os.chdir(directory)
+            try:
+                Path("party_alert_control.json").write_text('{"enabled": true}', encoding="utf-8")
+                p.save_review_queue({"posts": [{"id": 1, "body": "연락처", "added_at": now.isoformat()}]})
+                with patch.object(p, "is_digest_send_time", return_value=True), \
+                     patch.object(p, "_post_webhook"), \
+                     patch.dict(os.environ, {p.WEBHOOK_ENV: "https://example.invalid/hook"}):
+                    p.tick_and_maybe_send()
+                self.assertEqual(p.load_review_queue()["posts"], [{"id": 1, "added_at": now.isoformat()}])
+            finally:
+                os.chdir(cwd)
+
     def test_missed_send_window_catches_up_for_queued_posts(self):
         kst = p.timezone(p.timedelta(hours=9))
         added = p.datetime(2026, 12, 24, 2, 30, tzinfo=kst)
