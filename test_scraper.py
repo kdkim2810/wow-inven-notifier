@@ -151,7 +151,7 @@ class ScraperTests(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, 'HTTP 404'):
                 s.fetch_with_retry(s.BOARD_URL)
 
-    def test_empty_body_post_is_skipped_and_next_post_is_processed(self):
+    def test_empty_body_post_is_alerted_by_title_and_next_post_is_processed(self):
         posts = [
             {'id': 101, 'title': '본문 없는 글', 'link': 'link101'},
             {'id': 102, 'title': '정상 글', 'link': 'link102'},
@@ -160,9 +160,11 @@ class ScraperTests(unittest.TestCase):
              patch.object(s, 'fetch_post_body', side_effect=[None, '정상 본문']), \
              patch.object(s, 'send_discord_msg') as send:
             self.assertEqual(s.main(), 0)
-        send.assert_called_once_with('정상 글', 'link102')
+        self.assertEqual([call.args for call in send.call_args_list],
+                         [('본문 없는 글', 'link101'), ('정상 글', 'link102')])
         self.assertEqual(s.read_counter(s.LAST_ID_FILE), 102)
         self.assertEqual(s.read_counter(s.FAIL_COUNT_FILE), 0)
+        self.assertEqual(s.body_missing_streak(), 0)
 
     def test_delivery_failure_retries_unsent_posts_next_run(self):
         posts = [{'id': i, 'title': str(i), 'link': 'link'} for i in [101, 102, 103]]
@@ -444,6 +446,86 @@ class ScraperTests(unittest.TestCase):
             result = s.fetch_with_retry(s.BOARD_URL, retries=2, delay=0, proxy_fallback=True)
         self.assertIs(result, success)
         self.assertEqual(get.call_count, 3)
+
+class BodyMissingTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.cwd = os.getcwd()
+        os.chdir(self.directory.name)
+        Path(s.LAST_ID_FILE).write_text('100')
+
+    def tearDown(self):
+        os.chdir(self.cwd)
+        self.directory.cleanup()
+
+    def run_cycle(self, bodies, first_id=101, send_error=None):
+        posts = [{'id': first_id + i, 'title': f'글{i}', 'link': f'link{i}'} for i in range(len(bodies))]
+        with patch.object(s, 'collect_new_posts', return_value=posts), \
+             patch.object(s, 'fetch_post_body', side_effect=bodies), \
+             patch.object(s, 'send_discord_msg', side_effect=send_error) as send, \
+             patch.object(s.party_digest, 'add_post') as add, \
+             patch.object(s.party_digest, 'tick_and_maybe_send') as tick, \
+             patch.object(s, 'WEBHOOK_URL', 'https://discord.example/hook'), \
+             patch.object(s, 'send_email', return_value=True) as mail:
+            result = s.main()
+        return result, send.call_count, add.call_count, tick.call_count, [c.args[0] for c in mail.call_args_list]
+
+    def test_streak_across_cycles_alerts_once_and_recovers_once(self):
+        # 실제 사이클에는 새 글이 0~1건인 경우가 많아 사이클을 넘어 누적돼야 한다.
+        self.assertEqual(self.run_cycle([None], 101), (0, 1, 0, 1, []))
+        self.assertEqual(self.run_cycle([None], 102), (0, 1, 0, 1, []))
+        result, sent, _, ticked, mails = self.run_cycle([None], 103)
+        self.assertEqual((result, sent, ticked), (1, 1, 1))
+        self.assertEqual(len(mails), 1)
+        self.assertIn('게시판 파싱 오류', mails[0])
+        self.assertEqual(s.read_counter(s.LAST_ID_FILE), 103)
+        # 새 글이 없거나 계속 실패해도 복구/실패 메일이 반복되지 않는다.
+        self.assertEqual(self.run_cycle([])[4], [])
+        self.assertEqual(self.run_cycle([None], 104)[4], [])
+        result, _, added, _, mails = self.run_cycle(['정상 본문'], 105)
+        self.assertEqual((result, added), (0, 1))
+        self.assertEqual(len(mails), 1)
+        self.assertIn('[복구]', mails[0])
+        self.assertEqual(s.body_missing_streak(), 0)
+
+    def test_deleted_post_neither_counts_nor_resets_streak(self):
+        self.run_cycle([None, s.PostNotFoundError('HTTP 404'), None])
+        self.assertEqual(s.body_missing_streak(), 2)
+
+    def test_failed_delivery_keeps_checkpoint_and_streak(self):
+        result, *_ = self.run_cycle([None], send_error=RuntimeError('디스코드 전송 실패: HTTP 500'))
+        self.assertEqual(result, 1)
+        self.assertEqual(s.read_counter(s.LAST_ID_FILE), 100)
+        self.assertEqual(s.body_missing_streak(), 0)
+
+    def test_corrupt_streak_is_treated_as_zero(self):
+        for value in ('3', None, -1, True, [3]):
+            self.assertEqual(s.body_missing_streak({'body_missing_streak': value}), 0)
+
+
+class ClassifyFailureTests(unittest.TestCase):
+    def category(self, reason):
+        return s.classify_failure(reason)[0]
+
+    def test_missing_secrets_are_actionable_config(self):
+        for reason in ('DISCORD_WEBHOOK 설정 누락',
+                       'DISCORD_PARTY_WEBHOOK Secret 누락 또는 Actions 환경변수 미설정',
+                       'DISCORD_PARTY_WEBHOOK Secret 누락: 연결 테스트 보류'):
+            self.assertEqual(self.category(reason), 'config')
+        self.assertIn('config', s.ACTIONABLE_CATEGORIES)
+
+    def test_party_webhook_errors_are_discord_errors(self):
+        self.assertEqual(self.category('파티 상세 웹훅 전송 실패: HTTP 404'), 'discord_actionable')
+        self.assertEqual(self.category('파티 웹훅 연결 테스트 실패: HTTP 401'), 'discord_actionable')
+        self.assertEqual(self.category('파티 상세 웹훅 전송 실패: HTTP 503'), 'discord_transient')
+        self.assertEqual(self.category('파티 웹훅 테스트 설정 파일 손상'), 'state')
+
+    def test_proxy_errors_do_not_mask_direct_cause(self):
+        tail = '; 보조 경로 전체 실패: AllOrigins=ReadTimeout: Read timed out; CorsProxy=HTTP 401'
+        self.assertEqual(self.category('인벤 직접 접속 3회 실패(ConnectionError: reset)' + tail), 'network_connection')
+        self.assertEqual(self.category('인벤 직접 접속 3회 실패(ConnectTimeout: timed out)' + tail), 'network_timeout')
+        self.assertEqual(self.category('인벤 직접 접속 3회 실패(HTTP 503)' + tail), 'http_server')
+
 
 if __name__ == '__main__':
     unittest.main()
