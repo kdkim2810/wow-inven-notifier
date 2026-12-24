@@ -48,6 +48,9 @@ FAILURE_ALERT_THRESHOLD = 4
 # 급증 기준은 그 두 배인 24회(하루 사이클의 1/4)로 둔다.
 FAILURE_SURGE_THRESHOLD = 24
 FAILURE_EVENTS_MAX = 200
+# 본문을 못 찾은 글이 연속으로 이만큼 쌓이면 개별 글의 삭제가 아니라
+# 게시판 본문 구조 변경으로 보고 파싱 실패로 알린다.
+BODY_MISSING_ALERT_THRESHOLD = 3
 ACTIONABLE_CATEGORIES = {'parse', 'state', 'config', 'discord_actionable'}
 KST = timezone(timedelta(hours=9))
 MAX_PAGES = 20
@@ -562,17 +565,21 @@ def classify_failure(reason):
     분류는 메일 정책과 실패 장부의 기준이다. 일시적 네트워크 실패와
     스스로 낫지 않는 실패(파싱/상태/설정/웹훅 권한)를 구분한다.
     """
+    # 직접 접속의 원인만 본다. 뒤에 붙는 보조 경로의 timeout/HTTP 상태가
+    # 연결 리셋 같은 실제 원인을 가리지 않게 한다.
+    reason = reason.split('; 보조 경로 전체 실패', 1)[0]
     status_match = re.search(r'HTTP ([0-9]{3})', reason)
     status = int(status_match.group(1)) if status_match else None
-    if '디스코드' in reason or 'DISCORD' in reason:
+    if '설정 누락' in reason or 'Secret 누락' in reason:
+        return ('config', '설정 확인', '설정 누락',
+                'GitHub Secrets 설정을 확인하세요.')
+    if ('디스코드' in reason or 'DISCORD' in reason
+            or '웹훅 전송 실패' in reason or '웹훅 연결 테스트 실패' in reason):
         stage, guidance = '디스코드 알림 전송', '웹훅 설정과 디스코드 서비스 상태를 확인하세요.'
         cause = '디스코드 알림 전송 실패'
         if status in (400, 401, 403, 404):
             return 'discord_actionable', stage, cause, guidance
         return 'discord_transient', stage, cause, guidance
-    if '설정 누락' in reason or 'DISCORD_WEBHOOK' in reason or 'GMAIL' in reason:
-        return ('config', '설정 확인', '설정 누락',
-                'GitHub Secrets 설정을 확인하세요.')
     if '파싱' in reason or '게시글' in reason or '목록' in reason:
         return ('parse', '게시판 목록 확인', '게시판 파싱 오류',
                 '인벤 게시판의 점검 여부와 화면 변경을 확인하세요.')
@@ -711,6 +718,26 @@ def record_recovery(now=None):
     return ledger, duration
 
 
+def body_missing_streak(ledger=None):
+    """본문을 못 찾은 글이 연속 몇 건인지 돌려준다. 손상된 값은 0으로 본다."""
+    ledger = load_failure_ledger() if ledger is None else ledger
+    value = ledger.get('body_missing_streak', 0)
+    return value if type(value) is int and value > 0 else 0
+
+
+def record_body_result(found):
+    """본문 추출 결과를 사이클을 넘어 누적한다. 실패해도 알림을 막지 않는다."""
+    try:
+        ledger = load_failure_ledger()
+        current = body_missing_streak(ledger)
+        updated = 0 if found else current + 1
+        if updated != current:
+            ledger['body_missing_streak'] = updated
+            save_failure_ledger(ledger)
+    except OSError as exc:
+        print(f'본문 추출 결과 기록 실패(무시): {type(exc).__name__}')
+
+
 def send_fail_email(fail_count, reason, alert_kind=None):
     _category, stage, cause, guidance = classify_failure(reason)
     repo = os.environ.get('GITHUB_REPOSITORY', 'kdkim2810/wow-inven-notifier')
@@ -769,10 +796,12 @@ def main(dry_run=False):
                 write_counter(LAST_ID_FILE, post['id'])
                 continue
             if body is None:
-                # 삭제/비공개/본문 구조 변경 등으로 내용을 읽을 수 없는 글은
-                # 해당 글만 건너뛰고 다음 글을 계속 처리한다.
-                print(f"::warning::게시글 본문을 확인할 수 없어 건너뜀: {post['id']}")
+                # 본문이 없으면 파티 분류는 할 수 없지만, 새 글이 조용히
+                # 사라지지 않도록 제목과 링크 알림은 그대로 보낸다.
+                print(f"::warning::게시글 본문을 확인할 수 없어 제목만 알림: {post['id']}")
+                send_discord_msg(post['title'], post['link'])
                 write_counter(LAST_ID_FILE, post['id'])
+                record_body_result(found=False)
                 continue
             # 다이제스트 큐를 먼저 넣는다(중복은 ID로 걸러짐). 큐 추가가
             # 실패하면 알림도 체크포인트도 진행하지 않아 다음 사이클에
@@ -781,7 +810,15 @@ def main(dry_run=False):
             send_discord_msg(post['title'], post['link'])
             # 알림 성공한 글만 즉시 기록한다.
             write_counter(LAST_ID_FILE, post['id'])
+            record_body_result(found=True)
         party_digest.tick_and_maybe_send()
+        # 새 글 알림과 모음 발송을 마친 뒤 판정한다. 본문을 다시 읽을 때까지
+        # 실패 상태를 유지해 실패/복구 메일이 번갈아 나가지 않게 한다.
+        missing = body_missing_streak()
+        if missing >= BODY_MISSING_ALERT_THRESHOLD:
+            raise RuntimeError(
+                f'게시글 본문 파싱 연속 {missing}건 실패: 본문 구조 변경 여부 확인 필요 '
+                '(제목 알림은 정상 전송, 파티 상세 분류는 중단)')
         # 복구 메일은 실패 메일이 나간 장애의 짝으로만 보낸다.
         previous_fail_count = read_counter(FAIL_COUNT_FILE)
         previous_alert_sent = read_counter(FAIL_ALERT_SENT_FILE)

@@ -148,7 +148,8 @@ def prune_review_queue(queue, now=None):
         except (KeyError, ValueError, TypeError):
             continue
         if now - added <= timedelta(days=REVIEW_QUEUE_MAX_AGE_DAYS):
-            kept.append(item)
+            # 과거 형식에 남은 본문(연락처 포함 가능)은 공개 저장소에 두지 않는다.
+            kept.append({key: value for key, value in item.items() if key != "body"})
     queue["posts"] = kept[-REVIEW_QUEUE_MAX:]
     return queue
 
@@ -323,9 +324,9 @@ def tick_and_maybe_send():
         _post_webhook(webhook, chunk)
     try:
         queue = load_review_queue()
-        before = len(queue["posts"])
+        before = list(queue["posts"])
         prune_review_queue(queue)
-        if len(queue["posts"]) != before:
+        if queue["posts"] != before:
             save_review_queue(queue)
     except RuntimeError:
         pass
