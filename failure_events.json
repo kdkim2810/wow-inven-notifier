@@ -436,9 +436,15 @@
       "category": "network_connection",
       "fail_count": 1,
       "reason": "인벤 직접 접속 3회 실패(ConnectionError: ConnectionError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')) <- ProtocolError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')) <- ConnectionResetError: [Errno 104] Connection reset by peer); 보조 경로 전체 실패: CorsProxy=쿨다운 중(연속 실패); CodeTabs=쿨다운 중(연속 실패); AllOrigins=HTTP 520, Retry-After=60, Content-Type=text/html; charset=UTF-8, Server=cloudflare"
+    },
+    {
+      "at": "2026-12-25T03:45:35.319394+09:00",
+      "kind": "recovery",
+      "outage_seconds": 848,
+      "alert_was_sent": false
     }
   ],
-  "outage_started_at": "2026-12-25T03:31:27.240002+09:00",
+  "outage_started_at": null,
   "alert_sent_at": null,
   "last_surge_alert_at": "2026-12-21T23:16:27.520558+09:00"
 }
