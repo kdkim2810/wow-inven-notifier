@@ -527,6 +527,13 @@
       "category": "network_timeout",
       "fail_count": 1,
       "reason": "인벤 직접 접속 3회 실패(ConnectTimeout: ConnectTimeout: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Max retries exceeded with url: /board/wow/2972 (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.inven.co.kr', port=443) at 0x7f88755454c0>, 'Connection to www.inven.co.kr timed <- MaxRetryError: HTTPSConnectionPool(host='www.inven.co.kr', port=443): Max retries exceeded with url: /board/wow/2972 (Caused by ConnectTimeoutError(<HTTPSConnection(host='www.inven.co.kr', port=443) at 0x7f887"
+    },
+    {
+      "at": "2026-12-25T19:01:22.048088+09:00",
+      "kind": "failure",
+      "category": "network_connection",
+      "fail_count": 2,
+      "reason": "인벤 직접 접속 3회 실패(ConnectionError: ConnectionError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')) <- ProtocolError: ('Connection aborted.', ConnectionResetError(104, 'Connection reset by peer')) <- ConnectionResetError: [Errno 104] Connection reset by peer); 보조 경로 전체 실패: AllOrigins=쿨다운 중(연속 실패); CorsProxy=쿨다운 중(연속 실패); CodeTabs=쿨다운 중(연속 실패)"
     }
   ],
   "outage_started_at": "2026-12-25T18:46:17.215467+09:00",
