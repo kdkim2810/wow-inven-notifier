@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 523907,
+      "title": "[레이드] 일/월 2시 178OR올신화 선수/손님 구인합니다",
+      "link": "https://www.inven.co.kr/board/wow/2972/523907",
+      "added_at": "2026-12-26T03:15:39.446195+00:00",
+      "status": "open",
+      "kind": "키식스",
+      "category": "키식스"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-26-09"
 }
