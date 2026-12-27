@@ -2,41 +2,41 @@
   "version": 1,
   "routes": {
     "direct": {
-      "attempts": 1177,
+      "attempts": 1180,
       "successes": 956,
-      "failures": 221,
-      "ewma_success": 0.9994,
-      "total_latency_ms": 2958314,
+      "failures": 224,
+      "ewma_success": 0.5117,
+      "total_latency_ms": 2983303,
       "outcomes": {
         "success": 955,
         "ReadTimeout": 12,
-        "ConnectTimeout": 62,
+        "ConnectTimeout": 65,
         "ConnectionError": 147,
         "success_slow": 1
       },
       "last_success_at": "2026-12-27T16:30:53.447025+09:00",
-      "last_failure_at": "2026-12-27T13:01:05.847130+09:00",
-      "last_outcome": "success",
-      "consecutive_failures": 0
+      "last_failure_at": "2026-12-27T16:46:12.616189+09:00",
+      "last_outcome": "ConnectTimeout",
+      "consecutive_failures": 3
     },
     "AllOrigins": {
-      "attempts": 37,
+      "attempts": 38,
       "successes": 4,
-      "failures": 33,
-      "ewma_success": 0.067,
-      "total_latency_ms": 566986,
+      "failures": 34,
+      "ewma_success": 0.0536,
+      "total_latency_ms": 567061,
       "outcomes": {
         "ReadTimeout": 10,
         "http_408": 3,
         "http_520": 8,
         "success": 4,
-        "http_500": 2,
+        "http_500": 3,
         "http_522": 10
       },
       "last_success_at": "2026-12-24T09:17:15.034606+09:00",
-      "last_failure_at": "2026-12-26T10:31:32.383778+09:00",
-      "last_outcome": "http_522",
-      "consecutive_failures": 9
+      "last_failure_at": "2026-12-27T16:46:12.616189+09:00",
+      "last_outcome": "http_500",
+      "consecutive_failures": 10
     },
     "CorsProxy": {
       "attempts": 20,
@@ -68,21 +68,12 @@
     }
   },
   "cycles": {
-    "total": 614,
+    "total": 615,
     "success": 556,
-    "failure": 58,
+    "failure": 59,
     "maintenance": 0
   },
   "recent_cycles": [
-    {
-      "at": "2026-12-27T04:15:33.895828+09:00",
-      "outcome": "success",
-      "attempts": 1,
-      "routes": [
-        "direct"
-      ],
-      "duration_ms": 1559
-    },
     {
       "at": "2026-12-27T04:30:46.374090+09:00",
       "outcome": "success",
@@ -558,7 +549,19 @@
         "direct"
       ],
       "duration_ms": 3770
+    },
+    {
+      "at": "2026-12-27T16:46:12.616189+09:00",
+      "outcome": "failure",
+      "attempts": 4,
+      "routes": [
+        "direct",
+        "direct",
+        "direct",
+        "AllOrigins"
+      ],
+      "duration_ms": 44310
     }
   ],
-  "updated_at": "2026-12-27T16:30:53.447025+09:00"
+  "updated_at": "2026-12-27T16:46:12.616189+09:00"
 }
