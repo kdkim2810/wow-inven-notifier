@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 524095,
+      "title": "[레이드] 키식스 신화 화 9시출 2탐",
+      "link": "https://www.inven.co.kr/board/wow/2972/524095",
+      "added_at": "2026-12-28T15:30:50.590498+00:00",
+      "status": "open",
+      "kind": "키식스",
+      "category": "키식스"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-29-00"
 }
