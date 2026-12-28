@@ -1,15 +1,5 @@
 {
-  "posts": [
-    {
-      "id": 524041,
-      "title": "[레이드] 28일(월) 1,7,8 딜 힐 모셔요",
-      "link": "https://www.inven.co.kr/board/wow/2972/524041",
-      "added_at": "2026-12-28T03:15:43.750585+00:00",
-      "status": "open",
-      "kind": "울라텍",
-      "category": "울라텍 · 기타(지정 넴드)"
-    }
-  ],
+  "posts": [],
   "runs": 1,
-  "last_sent_hour": "2026-12-28-12"
+  "last_sent_hour": "2026-12-28-15"
 }
