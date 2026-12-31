@@ -1,5 +1,15 @@
 {
-  "posts": [],
+  "posts": [
+    {
+      "id": 524241,
+      "title": "[레이드] 1/3 일요일낮2시 올신화 다녀오실 탱/딜/힐 구인",
+      "link": "https://www.inven.co.kr/board/wow/2972/524241",
+      "added_at": "2026-12-31T11:15:34.329201+00:00",
+      "status": "open",
+      "kind": "키식스",
+      "category": "키식스"
+    }
+  ],
   "runs": 1,
   "last_sent_hour": "2026-12-31-18"
 }
